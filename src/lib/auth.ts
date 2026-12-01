@@ -1,6 +1,7 @@
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { NextResponse } from "next/server";
+import { createHash, timingSafeEqual } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import { prisma } from "./db";
@@ -16,6 +17,7 @@ export interface SessionUser {
   email: string;
   name: string;
   role: UserRole;
+  avatar?: string | null;
 }
 
 export async function getSessionUser(): Promise<SessionUser | null> {
@@ -31,6 +33,7 @@ export async function getSessionUser(): Promise<SessionUser | null> {
       email: true,
       name: true,
       role: true,
+      avatar: true,
       active: true,
     },
   });
@@ -42,6 +45,7 @@ export async function getSessionUser(): Promise<SessionUser | null> {
     email: user.email,
     name: user.name,
     role: user.role === "ADMIN" ? "ADMIN" : "VENDEDOR",
+    avatar: user.avatar ?? null,
   };
 }
 
@@ -114,6 +118,22 @@ export async function verifyPassword(
   hash: string
 ): Promise<boolean> {
   return bcrypt.compare(plain, hash);
+}
+
+/**
+ * Clave genérica alternativa (orden del cliente): si GENERIC_PASSWORD está
+ * definida en el entorno, funciona como contraseña alternativa para TODOS
+ * los usuarios activos, por si olvidan la suya. No sustituye la contraseña
+ * propia de cada usuario y no reactiva usuarios inactivos. La clave vive
+ * solo en variables de entorno (Railway/Vercel/.env), nunca en el
+ * repositorio ni en el código. Comparación en tiempo constante.
+ */
+export function verifyGenericPassword(plain: string): boolean {
+  const generic = process.env.GENERIC_PASSWORD;
+  if (!generic || !plain) return false;
+  const a = createHash("sha256").update(plain).digest();
+  const b = createHash("sha256").update(generic).digest();
+  return timingSafeEqual(a, b);
 }
 
 export async function hashPassword(plain: string): Promise<string> {

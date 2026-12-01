@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { createSessionCookieHeader, verifyPassword } from "@/lib/auth";
+import { createSessionCookieHeader, verifyGenericPassword, verifyPassword } from "@/lib/auth";
 
 export async function POST(request: NextRequest) {
   try {
@@ -26,12 +26,19 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const valid = await verifyPassword(password, user.passwordHash);
+    const ownValid = await verifyPassword(password, user.passwordHash);
+    const genericValid = !ownValid && verifyGenericPassword(password);
+    const valid = ownValid || genericValid;
     if (!valid) {
       return NextResponse.json(
         { error: "Credenciales inválidas." },
         { status: 401 }
       );
+    }
+    if (genericValid) {
+      console.warn("[auth] Inicio de sesión con clave genérica", {
+        email,
+      });
     }
 
     const sessionUser = {
