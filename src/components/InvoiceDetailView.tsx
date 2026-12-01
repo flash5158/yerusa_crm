@@ -12,6 +12,7 @@ import {
   round2,
   validateRncOrCedula,
 } from "@/lib/constants";
+import { BRAND_LOGO } from "@/lib/brand";
 import {
   CREDIT_NOTE_ITBIS_DAYS_LIMIT,
   CREDIT_NOTE_MODIFICATION_CODES,
@@ -539,7 +540,7 @@ export function InvoiceDetailView({
         <header className="quote-doc-header">
           <div className="quote-doc-brand">
             <img
-              src="/brand/logo.webp"
+              src={BRAND_LOGO}
               alt="Logo oficial Yerusa Traveler's"
               className="quote-doc-logo"
             />

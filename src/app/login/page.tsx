@@ -3,6 +3,7 @@
 import React, { Suspense, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { COMPANY_INFO } from "@/lib/constants";
+import { BRAND_LOGO } from "@/lib/brand";
 
 function LoginForm() {
   const router = useRouter();
@@ -121,7 +122,7 @@ export default function LoginPage() {
       <section className="login-brand-panel">
         <div className="login-crest">
           <img
-            src="/brand/logo.webp"
+            src={BRAND_LOGO}
             alt="Emblema Yerusa Traveler's"
             width={62}
             height={62}

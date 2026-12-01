@@ -18,6 +18,7 @@ import {
   formatDateDO,
   round2,
 } from "@/lib/constants";
+import { BRAND_LOGO } from "@/lib/brand";
 import {
   QUOTE_STATUS_BADGE,
   QUOTE_STATUS_LABELS,
@@ -843,7 +844,7 @@ export function QuoteDetailView({ initialQuote }: QuoteDetailViewProps) {
         <header className="quote-doc-header">
           <div className="quote-doc-brand">
             <img
-              src="/brand/logo.webp"
+              src={BRAND_LOGO}
               alt="Logo oficial Yerusa Traveler's"
               className="quote-doc-logo"
               width={68}

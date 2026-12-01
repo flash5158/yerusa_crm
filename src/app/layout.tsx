@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Inter, Newsreader } from "next/font/google";
+import { BRAND_LOGO } from "@/lib/brand";
 import "./globals.css";
 
 const inter = Inter({
@@ -21,8 +22,8 @@ export const metadata: Metadata = {
   description:
     "Sistema de gestión comercial, túnel de ventas y facturación fiscal dominicana para Yerusa Traveler's.",
   icons: {
-    icon: "/brand/logo.webp",
-    shortcut: "/brand/logo.webp",
+    icon: BRAND_LOGO,
+    shortcut: BRAND_LOGO,
   },
 };
 

@@ -13,6 +13,7 @@ import {
   formatDateTimeDO,
   round2,
 } from "@/lib/constants";
+import { BRAND_LOGO } from "@/lib/brand";
 import type { FinancialProjection } from "@/lib/dashboard";
 import { INVOICE_STATUS_LABELS, type InvoiceStatus } from "@/lib/invoices";
 import { QUOTE_STATUS_LABELS } from "@/lib/quotes";
@@ -224,7 +225,7 @@ export function ReportsView({
         <header className="quote-doc-header">
           <div className="quote-doc-brand">
             <img
-              src="/brand/logo.webp"
+              src={BRAND_LOGO}
               alt="Yerusa Traveler's"
               className="quote-doc-logo"
             />

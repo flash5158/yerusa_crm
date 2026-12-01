@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { COMPANY_INFO, getUserInitials } from "@/lib/constants";
+import { BRAND_LOGO } from "@/lib/brand";
 
 interface AppShellProps {
   user: {
@@ -11,6 +12,7 @@ interface AppShellProps {
     name: string;
     email: string;
     role: "ADMIN" | "VENDEDOR";
+    avatar?: string | null;
   };
   children: React.ReactNode;
 }
@@ -26,7 +28,8 @@ type NavIconName =
   | "invoices"
   | "sequences"
   | "dgii"
-  | "users";
+  | "users"
+  | "user";
 
 function NavIcon({ name }: { name: NavIconName }) {
   const common = {
@@ -131,6 +134,13 @@ function NavIcon({ name }: { name: NavIconName }) {
           <path d="M19 8l2 2 3-3" />
         </svg>
       );
+    case "user":
+      return (
+        <svg {...common}>
+          <circle cx="12" cy="8" r="4" />
+          <path d="M4 21a8 8 0 0 1 16 0" />
+        </svg>
+      );
   }
 }
 
@@ -225,7 +235,7 @@ export function AppShell({ user, children }: AppShellProps) {
       <aside className={`sidebar ${mobileNavOpen ? "is-open" : ""}`}>
         <div className="sidebar-brand">
           <img
-            src="/brand/logo.webp"
+            src={BRAND_LOGO}
             alt="Yerusa Traveler's"
             className="sidebar-logo"
             width={42}
@@ -339,6 +349,23 @@ export function AppShell({ user, children }: AppShellProps) {
               </div>
             </div>
           )}
+
+          <div className="nav-group">
+            <div className="nav-section-label">Cuenta</div>
+            <div className="nav-list">
+              <Link
+                href="/cuenta"
+                className={`nav-link ${
+                  pathname.startsWith("/cuenta") ? "active" : ""
+                }`}
+              >
+                <span className="nav-link-inner">
+                  <NavIcon name="user" />
+                  <span>Mi cuenta</span>
+                </span>
+              </Link>
+            </div>
+          </div>
         </nav>
 
         <div className="sidebar-footer">
@@ -384,7 +411,7 @@ export function AppShell({ user, children }: AppShellProps) {
 
             <Link href="/" className="topbar-brand-mobile">
               <img
-                src="/brand/logo.webp"
+                src={BRAND_LOGO}
                 alt="Yerusa Traveler's"
                 className="topbar-brand-logo"
                 width={28}
@@ -404,15 +431,30 @@ export function AppShell({ user, children }: AppShellProps) {
           </div>
 
           <div className="topbar-user">
-            <span className="topbar-user-avatar" aria-hidden="true">
-              {getUserInitials(user.name)}
-            </span>
-            <div className="user-meta">
-              <div className="user-name">{user.name}</div>
-              <div className="user-role">
-                {user.role === "ADMIN" ? "Administrador" : "Vendedor"}
+            <Link
+              href="/cuenta"
+              className="topbar-user-link"
+              aria-label="Mi cuenta"
+            >
+              <span className="topbar-user-avatar" aria-hidden="true">
+                {user.avatar ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={user.avatar}
+                    alt=""
+                    className="topbar-user-avatar-img"
+                  />
+                ) : (
+                  getUserInitials(user.name)
+                )}
+              </span>
+              <div className="user-meta">
+                <div className="user-name">{user.name}</div>
+                <div className="user-role">
+                  {user.role === "ADMIN" ? "Administrador" : "Vendedor"}
+                </div>
               </div>
-            </div>
+            </Link>
             <button
               type="button"
               onClick={handleLogout}
