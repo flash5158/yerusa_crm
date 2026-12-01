@@ -463,7 +463,7 @@ export async function listAuthorizedThreadsForUser(
             ? "Conversación directa · Vendedor"
             : "Conversación directa · Usuario inactivo";
         } else {
-          participantName = t.admin?.name ?? "Carlos La Hoz (Dirección)";
+          participantName = t.admin?.name ?? "Carlos Lahoz (Dirección)";
           participantActive = t.admin?.active ?? true;
           title = participantName;
           subtitle = "Conversación directa · Dirección";

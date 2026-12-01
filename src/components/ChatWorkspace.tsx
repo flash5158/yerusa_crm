@@ -491,7 +491,7 @@ export function ChatWorkspace({
           <p className="chat-page-subtitle">
             {currentUser.role === "ADMIN"
               ? "Hilos directos con cada vendedor y canal grupal del equipo."
-              : "Canal directo con Carlos La Hoz (Dirección) y chat grupal del equipo."}
+              : "Canal directo con Carlos Lahoz (Dirección) y chat grupal del equipo."}
           </p>
         </div>
         <div className="toolbar-actions">

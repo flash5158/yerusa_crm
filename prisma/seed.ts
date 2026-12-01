@@ -4,7 +4,7 @@ import bcrypt from "bcryptjs";
 const prisma = new PrismaClient();
 
 const ADMIN_EMAIL = "admin@yerusatravelers.do";
-const ADMIN_NAME = "Carlos La Hoz (Dirección)";
+const ADMIN_NAME = "Carlos Lahoz (Dirección)";
 
 /**
  * Seed de la versión final (sin datos demo).

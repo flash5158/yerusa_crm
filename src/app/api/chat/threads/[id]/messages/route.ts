@@ -79,7 +79,7 @@ export async function GET(
           ? "Equipo (grupal)"
           : user.role === "ADMIN"
             ? thread.seller?.name ?? "Vendedor"
-            : thread.admin?.name ?? "Carlos La Hoz (Dirección)",
+            : thread.admin?.name ?? "Carlos Lahoz (Dirección)",
     },
     messages,
   });
