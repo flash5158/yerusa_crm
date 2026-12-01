@@ -3,6 +3,9 @@ import { requirePageUser } from "@/lib/auth";
 import { AppShell } from "@/components/AppShell";
 import { AccountView } from "@/components/AccountView";
 
+// Nota 30-nov-2026: este commit solo reactiva el despliegue en Railway,
+// porque el push anterior con esta página no disparó un deploy nuevo.
+
 export const dynamic = "force-dynamic";
 
 export default async function CuentaPage() {
