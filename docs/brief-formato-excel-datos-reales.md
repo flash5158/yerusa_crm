@@ -48,7 +48,7 @@ El campo de términos de la cotización debe ofrecer **"Contra Entrega"** como o
 - **NO inventar el nombre completo de JDJS: solo el código.** NO crear un usuario JDJS. En la semilla, dejar los códigos vacíos (no inventar códigos para los usuarios demo).
 
 ## 6. PROHIBIDO: sembrar la clienta de la foto
-La cotización de la foto es de una clienta real (Sheila Raposo, Melcom SRL). **NO la copies a la semilla ni a ningún dato de prueba.** La demo sigue con sus clientes ficticios marcados (DEMO).
+La cotización de la foto es de una clienta real. **NO la copies a la semilla ni a ningún dato de prueba.** La demo sigue con sus clientes ficticios marcados (DEMO).
 
 ## 7. Re-pulido de las pantallas tocadas
 Como este cambio llega después del pulido de la corrida anterior, re-aplica el pulido (mismas reglas: misma paleta, mismas tipografías, misma estructura; sin colores vivos, degradados, ilustraciones, emojis ni animaciones llamativas) a cada pantalla que toques: hoja imprimible, login, barra superior, `/configuracion`, lista y detalle de cotizaciones. Capturas antes/después de esas pantallas.
@@ -60,7 +60,7 @@ Como este cambio llega después del pulido de la corrida anterior, re-aplica el 
 4. **Numeración:** verifica que el próximo número de orden es SO-8113 (crea una cotización de prueba y confirma el número; la prueba se elimina con el re-seed).
 5. **Regresión completa en verde:** viajeros (3 adultos + 2 niños, RD$199.000 de control), moneda USD→factura DOP, proyección (números de control), chat (admin↔vendedor, 403 entre vendedores, badge de no leídos), login admin/vendedor, RBAC, sin errores HTTP ni de consola.
 6. **Rebuild + reinicio local:** `npm run build`, arrancar en puerto 3000, `GET /login` → 200.
-7. **Re-seed LIMPIO DESPUÉS de toda la regresión** (`npm run db:seed`). Verificar con captura que los datos reales aparecen y que la demo sigue con clientes (DEMO) sin Sheila Raposo.
+7. **Re-seed LIMPIO DESPUÉS de toda la regresión** (`npm run db:seed`). Verificar con captura que los datos reales aparecen y que la demo sigue con clientes (DEMO) sin la clienta real.
 8. **Redespliegue a la MISMA URL pública** (`crm-yerusa-staging`, https://crm-yerusa-staging.vercel.app, deploy `--prod`) con la base de datos re-seedeada. Verificar en vivo: `GET /login` → 200 y un marcador del nuevo CSS. Notas: el CLI de Vercel es efímero — si falta, `npm install -g vercel` y desplegar con `node /usr/lib/node_modules/vercel/dist/vc.js deploy --prod --yes`; el token vive en `~/.local/share/com.vercel.cli/auth.json` (usuario `flash5158`). Verificar el contenido en vivo después del deploy, no fiarse del exit code.
 9. **Registro:** consolida en `RUNLOG.md` UNA SOLA sección "Viajeros por cotización + moneda dual + proyección + chat + formato Excel real + pulido final 30-nov" — reescribe/amplía la sección que dejó la corrida anterior para que toda la entrega lea como una sola sección, con la nota "Formato de cotización según el Excel real de Carlos (SO 8112, 30-nov-2026)". Actualiza `DELIVERY.md` si hace falta. **Un solo despliegue final y una sola sección de RUNLOG para las seis partes; no anuncies una entrega separada.**
 
@@ -70,6 +70,6 @@ Nivel JPMorgan: elegancia sobria, todo alineado y medido, nada que grite ni que 
 ## LÍMITES (estrictos)
 - No cambies la lógica de negocio existente, ni la facturación DGII, ni los permisos por rol, ni las credenciales demo, ni el diseño premium salvo lo especificado, ni el esquema de la base de datos de forma incompatible con PostgreSQL.
 - No generes otro logo: el oficial es `public/brand/logo.webp`.
-- No inventes ningún dato real de Yerusa Traveler's ni de Carlos La Hoz más allá de los dados en este brief. No siembres a Sheila Raposo ni a Melcom SRL.
+- No inventes ningún dato real de Yerusa Traveler's ni de Carlos La Hoz más allá de los dados en este brief. No siembres a la clienta real ni a su empresa.
 - Sin API de tasas en vivo. Sin cambios al XML e-CF.
 - Si devuelves un error de cuota (429 RESOURCE_EXHAUSTED), NO inventes el resultado: detente y repórtalo tal cual.

@@ -34,5 +34,5 @@ No solo capturas: **interacción real con el pulgar** en la app local (staging e
 
 ## LÍMITES (estrictos)
 - No cambies la lógica de negocio, ni la facturación DGII, ni los permisos por rol, ni las credenciales demo, ni el diseño premium salvo arreglos que el pase móvil exija, ni el esquema de forma incompatible con PostgreSQL.
-- No generes otro logo. No inventes datos reales. No siembres a Sheila Raposo ni a Melcom SRL.
+- No generes otro logo. No inventes datos reales. No siembres a la clienta real ni a su empresa.
 - Si devuelves un error de cuota (429 RESOURCE_EXHAUSTED), NO inventes el resultado: detente y repórtalo tal cual.
