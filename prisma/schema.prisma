@@ -17,6 +17,7 @@ model User {
   name         String
   email        String   @unique
   passwordHash String
+  avatar       String? // Foto de perfil (data URL base64, máx. 2 MB). Null = iniciales.
   role         String   @default("VENDEDOR") // "ADMIN" | "VENDEDOR"
   sellerCode   String?
   active       Boolean  @default(true)
