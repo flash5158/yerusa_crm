@@ -481,14 +481,14 @@ export function ChatWorkspace({
         mobileShowThread ? "is-mobile-conversation" : "is-mobile-list"
       }`}
     >
-      <div className="page-header">
-        <div>
-          <div className="page-eyebrow">
+      <div className="chat-page-header">
+        <div className="chat-page-heading">
+          <div className="chat-page-eyebrow">
             Comunicación interna ·{" "}
             {currentUser.role === "ADMIN" ? "Dirección y equipo" : "Canal comercial"}
           </div>
-          <h1 className="page-title">Mensajes</h1>
-          <p className="page-subtitle">
+          <h1 className="chat-page-title">Mensajes</h1>
+          <p className="chat-page-subtitle">
             {currentUser.role === "ADMIN"
               ? "Hilos directos con cada vendedor y canal grupal del equipo."
               : "Canal directo con Carlos La Hoz (Dirección) y chat grupal del equipo."}
@@ -563,16 +563,26 @@ export function ChatWorkspace({
                   <button
                     key={th.id}
                     type="button"
-                    className={`chat-thread-item ${isActive ? "active" : ""}`}
+                    className={`chat-thread-item ${isActive ? "active" : ""} ${
+                      th.unreadCount > 0 ? "has-unread" : ""
+                    }`}
                     onClick={() => handleSelectThread(th.id)}
                   >
-                    <span
-                      className={`user-avatar-initials ${
-                        th.type === "GRUPAL" ? "is-group" : ""
-                      }`}
-                      aria-hidden="true"
-                    >
-                      {th.type === "GRUPAL" ? "EQ" : getUserInitials(th.title)}
+                    <span className="chat-thread-avatar-wrap" aria-hidden="true">
+                      <span
+                        className={`user-avatar-initials ${
+                          th.type === "GRUPAL" ? "is-group" : ""
+                        }`}
+                      >
+                        {th.type === "GRUPAL" ? "EQ" : getUserInitials(th.title)}
+                      </span>
+                      {th.type === "DIRECTO" && (
+                        <span
+                          className={`chat-presence-dot ${
+                            th.participantActive ? "" : "is-offline"
+                          }`}
+                        />
+                      )}
                     </span>
                     <span className="chat-thread-meta">
                       <span className="chat-thread-top">
@@ -620,15 +630,23 @@ export function ChatWorkspace({
                   >
                     ← Hilos
                   </button>
-                  <span
-                    className={`user-avatar-initials ${
-                      activeThread.type === "GRUPAL" ? "is-group" : ""
-                    }`}
-                    aria-hidden="true"
-                  >
-                    {activeThread.type === "GRUPAL"
-                      ? "EQ"
-                      : getUserInitials(activeThread.title)}
+                  <span className="chat-conv-avatar-wrap" aria-hidden="true">
+                    <span
+                      className={`user-avatar-initials ${
+                        activeThread.type === "GRUPAL" ? "is-group" : ""
+                      }`}
+                    >
+                      {activeThread.type === "GRUPAL"
+                        ? "EQ"
+                        : getUserInitials(activeThread.title)}
+                    </span>
+                    {activeThread.type === "DIRECTO" && (
+                      <span
+                        className={`chat-presence-dot ${
+                          activeThread.participantActive ? "" : "is-offline"
+                        }`}
+                      />
+                    )}
                   </span>
                   <div className="chat-conv-identity">
                     <div className="chat-conv-title">{activeThread.title}</div>
@@ -659,9 +677,28 @@ export function ChatWorkspace({
                     </button>
                   </div>
                 ) : messages.length === 0 ? (
-                  <div className="empty-inline-note" style={{ padding: 20 }}>
-                    Aún no hay mensajes en este hilo. Escribe el primer mensaje
-                    debajo.
+                  <div className="chat-empty-state">
+                    <span className="chat-empty-icon" aria-hidden="true">
+                      <svg
+                        width="30"
+                        height="30"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.6"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      >
+                        <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                      </svg>
+                    </span>
+                    <div className="chat-empty-title">
+                      Aún no hay mensajes en este hilo
+                    </div>
+                    <p className="chat-empty-text">
+                      Escribe el primer mensaje debajo para iniciar la
+                      conversación.
+                    </p>
                   </div>
                 ) : (
                   <div className="chat-bubbles-list">
@@ -909,8 +946,25 @@ export function ChatWorkspace({
               </form>
             </>
           ) : (
-            <div className="empty-inline-note" style={{ padding: 24 }}>
-              Selecciona una conversación para ver los mensajes.
+            <div className="chat-empty-state">
+              <span className="chat-empty-icon" aria-hidden="true">
+                <svg
+                  width="30"
+                  height="30"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.6"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                </svg>
+              </span>
+              <div className="chat-empty-title">Selecciona una conversación</div>
+              <p className="chat-empty-text">
+                Elige un hilo de la lista para ver los mensajes.
+              </p>
             </div>
           )}
         </section>

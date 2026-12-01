@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { COMPANY_INFO, getUserInitials } from "@/lib/constants";
@@ -150,9 +150,21 @@ export function AppShell({ user, children }: AppShellProps) {
   const [loggingOut, setLoggingOut] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [unreadMessages, setUnreadMessages] = useState(0);
+  const sidebarNavRef = useRef<HTMLElement | null>(null);
+  const isChatPage = pathname.startsWith("/mensajes");
 
   useEffect(() => {
     setMobileNavOpen(false);
+  }, [pathname]);
+
+  // El enlace activo debe quedar siempre visible completo: al cambiar de
+  // página se hace scroll del enlace activo dentro de la navegación, para
+  // que el último elemento (Mi cuenta) nunca quede cortado por la mitad.
+  useEffect(() => {
+    const active = sidebarNavRef.current?.querySelector(".nav-link.active");
+    if (active) {
+      active.scrollIntoView({ block: "nearest" });
+    }
   }, [pathname]);
 
   useEffect(() => {
@@ -263,7 +275,11 @@ export function AppShell({ user, children }: AppShellProps) {
           </div>
         </div>
 
-        <nav className="sidebar-nav" aria-label="Navegación principal">
+        <nav
+          className="sidebar-nav"
+          aria-label="Navegación principal"
+          ref={sidebarNavRef}
+        >
           <div className="nav-group">
             <div className="nav-section-label">Gestión comercial</div>
             <div className="nav-list">
@@ -382,7 +398,7 @@ export function AppShell({ user, children }: AppShellProps) {
         </div>
       </aside>
 
-      <div className="main-area">
+      <div className={`main-area${isChatPage ? " is-chat-page" : ""}`}>
         <header className="topbar">
           <div className="topbar-context">
             <button
@@ -466,7 +482,9 @@ export function AppShell({ user, children }: AppShellProps) {
           </div>
         </header>
 
-        <main className="page-content">{children}</main>
+        <main className={`page-content${isChatPage ? " is-chat-page" : ""}`}>
+          {children}
+        </main>
       </div>
 
       <nav className="mobile-bottom-nav" aria-label="Navegación rápida móvil">
