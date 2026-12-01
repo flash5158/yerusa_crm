@@ -29,6 +29,7 @@ type NavIconName =
   | "sequences"
   | "dgii"
   | "users"
+  | "accounting"
   | "user";
 
 function NavIcon({ name }: { name: NavIconName }) {
@@ -132,6 +133,15 @@ function NavIcon({ name }: { name: NavIconName }) {
           <circle cx="12" cy="8" r="4" />
           <path d="M5 20a7 7 0 0 1 14 0" />
           <path d="M19 8l2 2 3-3" />
+        </svg>
+      );
+    case "accounting":
+      return (
+        <svg {...common}>
+          <rect x="3" y="5" width="18" height="14" rx="2" />
+          <line x1="3" y1="10" x2="21" y2="10" />
+          <path d="M7 15h3" />
+          <path d="M14 15h3" />
         </svg>
       );
     case "user":
@@ -360,6 +370,17 @@ export function AppShell({ user, children }: AppShellProps) {
                   <span className="nav-link-inner">
                     <NavIcon name="users" />
                     <span>Usuarios y roles</span>
+                  </span>
+                </Link>
+                <Link
+                  href="/contabilidad"
+                  className={`nav-link ${
+                    pathname.startsWith("/contabilidad") ? "active" : ""
+                  }`}
+                >
+                  <span className="nav-link-inner">
+                    <NavIcon name="accounting" />
+                    <span>Contabilidad</span>
                   </span>
                 </Link>
               </div>
