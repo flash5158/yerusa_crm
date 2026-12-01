@@ -35,6 +35,7 @@ model User {
   chatSellerThreads ChatThread[]     @relation("ChatSellerThreads")
   chatMessages      ChatMessage[]
   chatThreadReads   ChatThreadRead[]
+  moneyMovements    MoneyMovement[]
 }
 
 model Client {
@@ -363,4 +364,27 @@ model Setting {
   key       String   @id
   value     String
   updatedAt DateTime @updatedAt
+}
+
+model MoneyMovement {
+  id            String   @id @default(cuid())
+  type          String // "INGRESO" | "GASTO"
+  date          DateTime
+  amount        Float
+  currency      String   @default("DOP") // "DOP" | "USD"
+  category      String?
+  description   String?
+  party         String?
+  paymentMethod String?
+  reference     String?
+  createdById   String
+  createdBy     User     @relation(fields: [createdById], references: [id])
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([date])
+  @@index([type])
+  @@index([currency])
+  @@index([category])
+  @@index([createdById])
 }

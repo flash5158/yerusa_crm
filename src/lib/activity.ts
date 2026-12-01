@@ -28,7 +28,10 @@ export type ActivityAction =
   | "USER_STATUS_CHANGED"
   | "USER_PASSWORD_RESET"
   | "CLIENTS_REASSIGNED"
-  | "SETTINGS_UPDATED";
+  | "SETTINGS_UPDATED"
+  | "ACCOUNTING_CREATED"
+  | "ACCOUNTING_UPDATED"
+  | "ACCOUNTING_DELETED";
 
 export type ActivityEntityType =
   | "CLIENT"
@@ -39,7 +42,8 @@ export type ActivityEntityType =
   | "CREDIT_NOTE"
   | "SEQUENCE"
   | "USER"
-  | "SETTING";
+  | "SETTING"
+  | "MONEY_MOVEMENT";
 
 export const ACTIVITY_ACTION_LABELS: Record<string, string> = {
   STAGE_CHANGED: "Cambio de etapa",
@@ -69,6 +73,9 @@ export const ACTIVITY_ACTION_LABELS: Record<string, string> = {
   USER_PASSWORD_RESET: "Contraseña restablecida",
   CLIENTS_REASSIGNED: "Reasignación de cartera",
   SETTINGS_UPDATED: "Configuración actualizada",
+  ACCOUNTING_CREATED: "Movimiento contable registrado",
+  ACCOUNTING_UPDATED: "Movimiento contable actualizado",
+  ACCOUNTING_DELETED: "Movimiento contable eliminado",
 };
 
 export const ACTIVITY_ACTION_BADGE: Record<string, string> = {
@@ -99,6 +106,9 @@ export const ACTIVITY_ACTION_BADGE: Record<string, string> = {
   USER_PASSWORD_RESET: "badge-warn",
   CLIENTS_REASSIGNED: "badge-gold",
   SETTINGS_UPDATED: "badge-info",
+  ACCOUNTING_CREATED: "badge-ok",
+  ACCOUNTING_UPDATED: "badge-info",
+  ACCOUNTING_DELETED: "badge-danger",
 };
 
 interface RecordActivityInput {

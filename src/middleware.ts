@@ -44,6 +44,17 @@ export async function middleware(request: NextRequest) {
     return NextResponse.redirect(new URL("/", request.url));
   }
 
+  if (pathname.startsWith("/contabilidad") && session.role !== "ADMIN") {
+    return NextResponse.redirect(new URL("/", request.url));
+  }
+
+  if (pathname.startsWith("/api/contabilidad") && session.role !== "ADMIN") {
+    return NextResponse.json(
+      { error: "Acceso restringido a administradores" },
+      { status: 403 }
+    );
+  }
+
   return NextResponse.next();
 }
 
