@@ -1,0 +1,60 @@
+import { NextRequest, NextResponse } from "next/server";
+import type { Prisma } from "@prisma/client";
+import { prisma } from "@/lib/db";
+import { activityOwnerScope, requireApiAuth } from "@/lib/auth";
+
+export async function GET(request: NextRequest) {
+  const { user, error } = await requireApiAuth();
+  if (error) return error;
+
+  const { searchParams } = new URL(request.url);
+  const actorParam = (searchParams.get("actorId") ?? "").trim();
+  const entityTypeParam = (searchParams.get("entityType") ?? "").trim().toUpperCase();
+  const actionParam = (searchParams.get("action") ?? "").trim().toUpperCase();
+  const q = (searchParams.get("q") ?? "").trim().toLowerCase();
+  const limitRaw = Number.parseInt(searchParams.get("limit") ?? "120", 10);
+  const limit = Number.isNaN(limitRaw)
+    ? 120
+    : Math.min(Math.max(limitRaw, 10), 300);
+
+  const where: Prisma.ActivityLogWhereInput = {
+    ...activityOwnerScope(user),
+  };
+
+  if (user.role === "ADMIN" && actorParam) {
+    where.actorId = actorParam;
+  }
+
+  if (entityTypeParam) {
+    where.entityType = entityTypeParam;
+  }
+  if (actionParam) {
+    where.action = actionParam;
+  }
+
+  const logs = await prisma.activityLog.findMany({
+    where,
+    orderBy: { createdAt: "desc" },
+    take: limit,
+    include: {
+      actor: { select: { id: true, name: true, email: true, role: true } },
+      client: { select: { id: true, name: true } },
+    },
+  });
+
+  const filtered = q
+    ? logs.filter((item) => {
+        const hay = [
+          item.detail,
+          item.actor.name,
+          item.client?.name ?? "",
+          item.action,
+        ]
+          .join(" ")
+          .toLowerCase();
+        return hay.includes(q);
+      })
+    : logs;
+
+  return NextResponse.json({ activities: filtered });
+}

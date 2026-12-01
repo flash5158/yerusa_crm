@@ -1,0 +1,365 @@
+// Base de datos PostgreSQL (Neon) en local y en producción (Vercel).
+// La demo local anterior usaba SQLite; desde el 30-nov-2026 la única base
+// es Neon, porque SQLite es de solo lectura en Vercel y ningún write
+// funcionaba en staging (crear cliente y enviar chat daban 500).
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String   @id @default(cuid())
+  name         String
+  email        String   @unique
+  passwordHash String
+  role         String   @default("VENDEDOR") // "ADMIN" | "VENDEDOR"
+  sellerCode   String?
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  clients           Client[]
+  stageChanges      StageHistory[]
+  followUps         FollowUp[]
+  quotes            Quote[]
+  invoices          Invoice[]
+  creditNotes       CreditNote[]
+  activityLogs      ActivityLog[]
+  chatAdminThreads  ChatThread[]     @relation("ChatAdminThreads")
+  chatSellerThreads ChatThread[]     @relation("ChatSellerThreads")
+  chatMessages      ChatMessage[]
+  chatThreadReads   ChatThreadRead[]
+}
+
+model Client {
+  id             String   @id @default(cuid())
+  name           String
+  contactName    String?
+  rncOrCedula    String?
+  clientType     String   @default("PERSONA") // "PERSONA" | "EMPRESA"
+  phone          String?
+  email          String?
+  address        String?
+  source         String?
+  stage          String   @default("SOSPECHOSO") // "SOSPECHOSO" | "PERDIDO" | "DENTRO" | "CONTRATO_ENVIADO" | "CERRADO"
+  lossReason     String?
+  estimatedValue Float    @default(0)
+  requestSummary String?
+  notes          String?
+  assignedToId   String
+  assignedTo     User     @relation(fields: [assignedToId], references: [id])
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  stageHistory StageHistory[]
+  followUps    FollowUp[]
+  documents    Document[]
+  quotes       Quote[]
+  invoices     Invoice[]
+  activityLogs ActivityLog[]
+
+  @@index([assignedToId])
+  @@index([stage])
+}
+
+model StageHistory {
+  id          String   @id @default(cuid())
+  clientId    String
+  client      Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  fromStage   String?
+  toStage     String
+  reason      String?
+  changedById String
+  changedBy   User     @relation(fields: [changedById], references: [id])
+  createdAt   DateTime @default(now())
+
+  @@index([clientId])
+}
+
+model FollowUp {
+  id          String    @id @default(cuid())
+  clientId    String
+  client      Client    @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  userId      String
+  user        User      @relation(fields: [userId], references: [id])
+  dueDate     DateTime
+  note        String
+  done        Boolean   @default(false)
+  completedAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([clientId])
+  @@index([userId, done])
+}
+
+model Document {
+  id        String   @id @default(cuid())
+  clientId  String
+  client    Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  name      String
+  url       String?
+  note      String?
+  createdAt DateTime @default(now())
+
+  @@index([clientId])
+}
+
+model Quote {
+  id              String    @id @default(cuid())
+  quoteNumber     String    @unique
+  orderNumber     String?   @unique
+  clientId        String
+  client          Client    @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  createdById     String
+  createdBy       User      @relation(fields: [createdById], references: [id])
+  status          String    @default("BORRADOR") // "BORRADOR" | "ENVIADA" | "ACEPTADA" | "RECHAZADA" | "VENCIDA"
+  issueDate       DateTime  @default(now())
+  validUntil      DateTime?
+  travelDate      DateTime?
+  currency        String    @default("DOP") // "DOP" | "USD"
+  exchangeRate    Float?
+  subtotalTaxable Float     @default(0)
+  subtotalExempt  Float     @default(0)
+  itbisAmount     Float     @default(0)
+  total           Float     @default(0)
+  notes           String?
+  terms           String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  items        QuoteItem[]
+  travelers    QuoteTraveler[]
+  invoices     Invoice[]
+  chatMessages ChatMessage[]
+
+  @@index([clientId])
+  @@index([status])
+}
+
+model QuoteTraveler {
+  id           String    @id @default(cuid())
+  quoteId      String
+  quote        Quote     @relation(fields: [quoteId], references: [id], onDelete: Cascade)
+  fullName     String
+  docType      String    @default("CEDULA") // "CEDULA" | "PASAPORTE"
+  docNumber    String?
+  birthDate    DateTime?
+  category     String    @default("ADULTO") // "ADULTO" | "NINO" | "INFANTE"
+  relationship String    @default("TITULAR") // "TITULAR" | "CONYUGE" | "HIJO" | "PADRE_MADRE" | "OTRO"
+  order        Int       @default(1)
+
+  @@index([quoteId])
+}
+
+model QuoteItem {
+  id              String    @id @default(cuid())
+  quoteId         String
+  quote           Quote     @relation(fields: [quoteId], references: [id], onDelete: Cascade)
+  lineOrder       Int       @default(1)
+  article         String?
+  description     String
+  serviceDate     DateTime?
+  serviceSchedule String?
+  quantity        Float     @default(1)
+  unitPrice       Float     @default(0)
+  priceAdult      Float?
+  priceChild      Float?
+  priceInfant     Float?
+  taxTreatment    String    @default("GRAVADO_18") // "GRAVADO_18" | "EXENTO"
+  lineSubtotal    Float     @default(0)
+  lineItbis       Float     @default(0)
+  lineTotal       Float     @default(0)
+
+  @@index([quoteId])
+}
+
+model NcfSequence {
+  id          String    @id @default(cuid())
+  series      String // "B" | "E"
+  ncfType     String // B01..B17 | E31..E47 (sin E42 ni E35-E40)
+  description String
+  rangeStart  Int
+  rangeEnd    Int
+  nextNumber  Int
+  expiresAt   DateTime? // null para B02, E32, B04, E34, B12 (no vencen)
+  active      Boolean   @default(true)
+  isDemo      Boolean   @default(true)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  invoices    Invoice[]
+  creditNotes CreditNote[]
+
+  @@index([ncfType, active])
+}
+
+model Invoice {
+  id                String       @id @default(cuid())
+  invoiceNumber     String       @unique
+  ncf               String       @unique
+  ncfSeries         String // "B" | "E"
+  ncfType           String
+  sequenceId        String?
+  sequence          NcfSequence? @relation(fields: [sequenceId], references: [id])
+  sequenceExpiresAt DateTime?
+  clientId          String
+  client            Client       @relation(fields: [clientId], references: [id])
+  quoteId           String?
+  quote             Quote?       @relation(fields: [quoteId], references: [id])
+  createdById       String
+  createdBy         User         @relation(fields: [createdById], references: [id])
+  issueDate         DateTime     @default(now())
+  paymentType       String       @default("CONTADO") // "CONTADO" | "CREDITO"
+  dueDate           DateTime?
+  issuerRnc         String       @default("133068372")
+  issuerName        String       @default("Yerusa Traveler's")
+  buyerName         String
+  buyerRncOrCedula  String?
+  currency          String       @default("DOP")
+  subtotalTaxable   Float        @default(0)
+  subtotalExempt    Float        @default(0)
+  itbisAmount       Float        @default(0)
+  total             Float        @default(0)
+  status            String       @default("BORRADOR") // "EMITIDA_LOCAL" | "BORRADOR" | "SIMULADO_ENVIADO" | "ANULADA"
+  isElectronic      Boolean      @default(false)
+  isRfce            Boolean      @default(false) // E32 < DOP 250,000
+  simulatedTrackId  String?
+  securityCode      String?
+  xmlContent        String?
+  isDemo            Boolean      @default(true)
+  notes             String?
+  createdAt         DateTime     @default(now())
+  updatedAt         DateTime     @updatedAt
+
+  items       InvoiceItem[]
+  creditNotes CreditNote[]
+
+  @@index([clientId])
+  @@index([ncfType])
+  @@index([issueDate])
+}
+
+model InvoiceItem {
+  id           String  @id @default(cuid())
+  invoiceId    String
+  invoice      Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  lineOrder    Int     @default(1)
+  description  String
+  quantity     Float   @default(1)
+  unitPrice    Float   @default(0)
+  taxTreatment String  @default("GRAVADO_18") // "GRAVADO_18" | "EXENTO"
+  lineSubtotal Float   @default(0)
+  lineItbis    Float   @default(0)
+  lineTotal    Float   @default(0)
+
+  @@index([invoiceId])
+}
+
+model CreditNote {
+  id                 String       @id @default(cuid())
+  ncf                String       @unique
+  ncfType            String // "B04" | "E34"
+  sequenceId         String?
+  sequence           NcfSequence? @relation(fields: [sequenceId], references: [id])
+  invoiceId          String
+  invoice            Invoice      @relation(fields: [invoiceId], references: [id])
+  modifiedNcf        String
+  modificationCode   Int // 1 = anula | 2 = corrige texto
+  reason             String
+  issueDate          DateTime     @default(now())
+  daysSinceInvoice   Int          @default(0)
+  itbisReturned      Boolean      @default(true)
+  amountWithoutItbis Float        @default(0)
+  itbisAmount        Float        @default(0)
+  totalAmount        Float        @default(0)
+  status             String       @default("BORRADOR") // "BORRADOR" | "SIMULADO_ENVIADO" | "EMITIDA_LOCAL"
+  simulatedTrackId   String?
+  xmlContent         String?
+  createdById        String
+  createdBy          User         @relation(fields: [createdById], references: [id])
+  isDemo             Boolean      @default(true)
+  createdAt          DateTime     @default(now())
+  updatedAt          DateTime     @updatedAt
+
+  @@index([invoiceId])
+}
+
+model ActivityLog {
+  id         String   @id @default(cuid())
+  actorId    String
+  actor      User     @relation(fields: [actorId], references: [id])
+  action     String
+  entityType String
+  entityId   String?
+  clientId   String?
+  client     Client?  @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  detail     String
+  metadata   String?
+  createdAt  DateTime @default(now())
+
+  @@index([actorId, createdAt])
+  @@index([clientId, createdAt])
+  @@index([entityType, createdAt])
+  @@index([createdAt])
+}
+
+model ChatThread {
+  id        String   @id @default(cuid())
+  type      String // "DIRECTO" | "GRUPAL"
+  title     String?
+  adminId   String?
+  admin     User?    @relation("ChatAdminThreads", fields: [adminId], references: [id])
+  sellerId  String?
+  seller    User?    @relation("ChatSellerThreads", fields: [sellerId], references: [id])
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  messages ChatMessage[]
+  reads    ChatThreadRead[]
+
+  @@unique([adminId, sellerId])
+  @@index([type])
+}
+
+model ChatMessage {
+  id          String     @id @default(cuid())
+  threadId    String
+  thread      ChatThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  senderId    String
+  sender      User       @relation(fields: [senderId], references: [id])
+  messageType String     @default("TEXTO") // "TEXTO" | "FOTO" | "COTIZACION"
+  body        String     @default("")
+  imageData   String?
+  imageName   String?
+  imageSize   Int?
+  quoteId     String?
+  quote       Quote?     @relation(fields: [quoteId], references: [id], onDelete: SetNull)
+  createdAt   DateTime   @default(now())
+
+  @@index([threadId, createdAt])
+  @@index([quoteId])
+}
+
+model ChatThreadRead {
+  id         String     @id @default(cuid())
+  threadId   String
+  thread     ChatThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  userId     String
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lastReadAt DateTime   @default(now())
+
+  @@unique([threadId, userId])
+  @@index([userId])
+}
+
+model Setting {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt
+}

@@ -1,0 +1,340 @@
+import { NextRequest, NextResponse } from "next/server";
+import { prisma } from "@/lib/db";
+import { requireApiAuth } from "@/lib/auth";
+import { findAuthorizedQuote } from "@/lib/access";
+import { recordActivity } from "@/lib/activity";
+import {
+  formatCurrency,
+  type QuoteStatus,
+  type TaxTreatment,
+} from "@/lib/constants";
+import {
+  QUOTE_STATUS_LABELS,
+  computeQuoteTotals,
+  countTravelersByCategory,
+  isValidQuoteCurrency,
+  isValidQuoteStatus,
+  type QuoteItemInput,
+} from "@/lib/quotes";
+import {
+  parseOptionalUtcDate,
+  validateQuoteItemsPayload,
+  validateQuoteTravelersPayload,
+} from "@/lib/quote-validation";
+
+const QUOTE_DETAIL_INCLUDE = {
+  client: true,
+  createdBy: { select: { id: true, name: true, email: true, sellerCode: true } },
+  items: { orderBy: { lineOrder: "asc" as const } },
+  travelers: { orderBy: { order: "asc" as const } },
+  invoices: {
+    orderBy: { issueDate: "desc" as const },
+    select: {
+      id: true,
+      invoiceNumber: true,
+      ncf: true,
+      ncfType: true,
+      status: true,
+      isElectronic: true,
+      isRfce: true,
+      total: true,
+      issueDate: true,
+    },
+  },
+};
+
+export async function GET(
+  _request: NextRequest,
+  { params }: { params: { id: string } }
+) {
+  const { user, error } = await requireApiAuth();
+  if (error) return error;
+
+  const { quote, error: accessError } = await findAuthorizedQuote(
+    params.id,
+    user
+  );
+  if (accessError || !quote) return accessError!;
+
+  return NextResponse.json({ quote });
+}
+
+export async function PATCH(
+  request: NextRequest,
+  { params }: { params: { id: string } }
+) {
+  const { user, error } = await requireApiAuth();
+  if (error) return error;
+
+  const { quote: existing, error: accessError } = await findAuthorizedQuote(
+    params.id,
+    user
+  );
+  if (accessError || !existing) return accessError!;
+
+  try {
+    const body = await request.json();
+
+    let nextStatus = existing.status;
+    if (body.status !== undefined) {
+      if (
+        typeof body.status !== "string" ||
+        !isValidQuoteStatus(body.status.trim())
+      ) {
+        return NextResponse.json(
+          { error: "El estado de cotización indicado no es válido." },
+          { status: 400 }
+        );
+      }
+      nextStatus = body.status.trim();
+    }
+
+    let validUntil = existing.validUntil;
+    if (body.validUntil !== undefined) {
+      const parsedValid = parseOptionalUtcDate(body.validUntil);
+      if (parsedValid.error) {
+        return NextResponse.json(
+          { error: "La fecha de vigencia no es válida." },
+          { status: 400 }
+        );
+      }
+      validUntil = parsedValid.date ?? null;
+    }
+
+    let travelDate = existing.travelDate;
+    if (body.travelDate !== undefined) {
+      const parsedTravel = parseOptionalUtcDate(body.travelDate);
+      if (parsedTravel.error) {
+        return NextResponse.json(
+          { error: "La fecha de viaje no es válida." },
+          { status: 400 }
+        );
+      }
+      travelDate = parsedTravel.date ?? null;
+    }
+
+    const notes =
+      body.notes !== undefined
+        ? typeof body.notes === "string"
+          ? body.notes.trim() || null
+          : null
+        : existing.notes;
+    const terms =
+      body.terms !== undefined
+        ? typeof body.terms === "string"
+          ? body.terms.trim() || null
+          : null
+        : existing.terms;
+
+    const hasStructuralUpdate =
+      body.items !== undefined ||
+      body.travelers !== undefined ||
+      body.currency !== undefined ||
+      body.exchangeRate !== undefined;
+
+    if (hasStructuralUpdate) {
+      const hasActiveInvoice = existing.invoices.some(
+        (inv) => inv.status !== "ANULADA"
+      );
+      if (hasActiveInvoice) {
+        return NextResponse.json(
+          {
+            error:
+              "No se pueden editar las partidas ni los viajeros porque esta cotización ya fue convertida en factura.",
+          },
+          { status: 409 }
+        );
+      }
+
+      let nextCurrency = existing.currency;
+      if (body.currency !== undefined) {
+        const currRaw =
+          typeof body.currency === "string"
+            ? body.currency.trim().toUpperCase()
+            : "";
+        if (!isValidQuoteCurrency(currRaw)) {
+          return NextResponse.json(
+            { error: "La moneda debe ser DOP o USD." },
+            { status: 400 }
+          );
+        }
+        nextCurrency = currRaw;
+      }
+
+      let nextExchangeRate = existing.exchangeRate;
+      if (nextCurrency === "DOP") {
+        nextExchangeRate = null;
+      } else if (body.exchangeRate !== undefined || body.currency !== undefined) {
+        const rateCandidate =
+          body.exchangeRate !== undefined
+            ? Number(body.exchangeRate)
+            : Number(existing.exchangeRate ?? 0);
+        if (!Number.isFinite(rateCandidate) || rateCandidate <= 0) {
+          return NextResponse.json(
+            {
+              error:
+                "Para cotizaciones en USD debe indicar la tasa de cambio del día (DOP por 1 USD) mayor que cero.",
+            },
+            { status: 400 }
+          );
+        }
+        nextExchangeRate = rateCandidate;
+      }
+
+      let nextTravelersPayload = null;
+      if (body.travelers !== undefined) {
+        const rawTravelers = Array.isArray(body.travelers)
+          ? body.travelers
+          : [];
+        const travelersRes = validateQuoteTravelersPayload(rawTravelers);
+        if (travelersRes.error || !travelersRes.travelers) {
+          return NextResponse.json(
+            { error: travelersRes.error },
+            { status: 400 }
+          );
+        }
+        nextTravelersPayload = travelersRes.travelers;
+      }
+
+      let nextItemsInput: QuoteItemInput[];
+      if (body.items !== undefined) {
+        const rawItems = Array.isArray(body.items) ? body.items : [];
+        const itemsRes = validateQuoteItemsPayload(rawItems);
+        if (itemsRes.error || !itemsRes.items) {
+          return NextResponse.json(
+            { error: itemsRes.error },
+            { status: 400 }
+          );
+        }
+        nextItemsInput = itemsRes.items;
+      } else {
+        nextItemsInput = existing.items.map((it) => ({
+          article: it.article,
+          description: it.description,
+          serviceDate: it.serviceDate,
+          serviceSchedule: it.serviceSchedule,
+          quantity: it.quantity,
+          unitPrice: it.unitPrice,
+          priceAdult: it.priceAdult,
+          priceChild: it.priceChild,
+          priceInfant: it.priceInfant,
+          taxTreatment: (it.taxTreatment === "EXENTO"
+            ? "EXENTO"
+            : "GRAVADO_18") as TaxTreatment,
+        }));
+      }
+
+      const effectiveTravelers = nextTravelersPayload ?? existing.travelers;
+      const counts = countTravelersByCategory(effectiveTravelers);
+      const totals = computeQuoteTotals(nextItemsInput, counts);
+
+      const updated = await prisma.$transaction(async (tx) => {
+        if (nextTravelersPayload !== null) {
+          await tx.quoteTraveler.deleteMany({
+            where: { quoteId: existing.id },
+          });
+        }
+        await tx.quoteItem.deleteMany({ where: { quoteId: existing.id } });
+
+        return tx.quote.update({
+          where: { id: existing.id },
+          data: {
+            status: nextStatus,
+            validUntil,
+            travelDate,
+            currency: nextCurrency,
+            exchangeRate: nextExchangeRate,
+            notes,
+            terms,
+            subtotalTaxable: totals.subtotalTaxable,
+            subtotalExempt: totals.subtotalExempt,
+            itbisAmount: totals.itbisAmount,
+            total: totals.total,
+            items: { create: totals.items },
+            ...(nextTravelersPayload !== null
+              ? { travelers: { create: nextTravelersPayload } }
+              : {}),
+          },
+          include: QUOTE_DETAIL_INCLUDE,
+        });
+      });
+
+      await recordActivity({
+        actorId: user.id,
+        action: "QUOTE_UPDATED",
+        entityType: "QUOTE",
+        entityId: updated.id,
+        clientId: updated.clientId,
+        detail: `Actualizó cotización ${updated.quoteNumber} (${QUOTE_STATUS_LABELS[updated.status as QuoteStatus] ?? updated.status} · ${updated.currency}) por ${formatCurrency(updated.total, updated.currency)}.`,
+      });
+
+      return NextResponse.json({ quote: updated });
+    }
+
+    const updated = await prisma.quote.update({
+      where: { id: existing.id },
+      data: {
+        status: nextStatus,
+        validUntil,
+        travelDate,
+        notes,
+        terms,
+      },
+      include: QUOTE_DETAIL_INCLUDE,
+    });
+
+    await recordActivity({
+      actorId: user.id,
+      action: "QUOTE_UPDATED",
+      entityType: "QUOTE",
+      entityId: updated.id,
+      clientId: updated.clientId,
+      detail:
+        nextStatus !== existing.status
+          ? `Cambió estado de cotización ${updated.quoteNumber} a ${QUOTE_STATUS_LABELS[nextStatus as QuoteStatus] ?? nextStatus}.`
+          : `Actualizó notas/vigencia de cotización ${updated.quoteNumber}.`,
+    });
+
+    return NextResponse.json({ quote: updated });
+  } catch {
+    return NextResponse.json(
+      { error: "No se pudo actualizar la cotización." },
+      { status: 500 }
+    );
+  }
+}
+
+export async function DELETE(
+  _request: NextRequest,
+  { params }: { params: { id: string } }
+) {
+  const { user, error } = await requireApiAuth();
+  if (error) return error;
+
+  const { quote: existing, error: accessError } = await findAuthorizedQuote(
+    params.id,
+    user
+  );
+  if (accessError || !existing) return accessError!;
+
+  if (existing.invoices.length > 0) {
+    return NextResponse.json(
+      {
+        error:
+          "No se puede eliminar una cotización que ya tiene facturas vinculadas.",
+      },
+      { status: 409 }
+    );
+  }
+
+  await prisma.quote.delete({ where: { id: existing.id } });
+  await recordActivity({
+    actorId: user.id,
+    action: "QUOTE_DELETED",
+    entityType: "QUOTE",
+    entityId: existing.id,
+    clientId: existing.clientId,
+    detail: `Eliminó la cotización ${existing.quoteNumber}.`,
+  });
+  return NextResponse.json({ deleted: true });
+}

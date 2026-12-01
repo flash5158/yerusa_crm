@@ -1,0 +1,39 @@
+import type { Metadata } from "next";
+import { Inter, Newsreader } from "next/font/google";
+import "./globals.css";
+
+const inter = Inter({
+  subsets: ["latin", "latin-ext"],
+  weight: ["400", "500", "600", "700"],
+  variable: "--font-inter",
+  display: "swap",
+});
+
+const newsreader = Newsreader({
+  subsets: ["latin", "latin-ext"],
+  weight: ["500", "600", "700"],
+  variable: "--font-newsreader",
+  display: "swap",
+});
+
+export const metadata: Metadata = {
+  title: "Yerusa Traveler's — CRM & Facturación DGII",
+  description:
+    "Sistema de gestión comercial, túnel de ventas y facturación fiscal dominicana para Yerusa Traveler's.",
+  icons: {
+    icon: "/brand/logo.webp",
+    shortcut: "/brand/logo.webp",
+  },
+};
+
+export default function RootLayout({
+  children,
+}: Readonly<{
+  children: React.ReactNode;
+}>) {
+  return (
+    <html lang="es" className={`${inter.variable} ${newsreader.variable}`}>
+      <body>{children}</body>
+    </html>
+  );
+}
