@@ -116,6 +116,7 @@ export default async function InvoiceDetailPage({
       <InvoiceDetailView
         initialInvoice={initialInvoice}
         initialDaysSinceInvoice={daysSince}
+        isAdmin={user.role === "ADMIN"}
       />
     </AppShell>
   );

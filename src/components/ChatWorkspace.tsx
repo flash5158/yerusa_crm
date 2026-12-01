@@ -74,12 +74,6 @@ function formatThreadTimeDO(date: Date | string): string {
     .replace(/\./g, "");
 }
 
-function formatBytesLabel(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
-
 function formatThreadLastMessagePreview(
   lastMessage: NonNullable<ChatThreadSummary["lastMessage"]>
 ): string {
@@ -135,15 +129,37 @@ export function ChatWorkspace({
   const [quoteOptions, setQuoteOptions] = useState<ChatQuoteCard[]>([]);
   const [loadingQuotes, setLoadingQuotes] = useState(false);
   const [quotesError, setQuotesError] = useState<string | null>(null);
-  const [lightboxMsg, setLightboxMsg] = useState<ChatMessageItem | null>(null);
 
   const messagesScrollRef = useRef<HTMLDivElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const activeThreadIdRef = useRef(activeThreadId);
   activeThreadIdRef.current = activeThreadId;
+  const mobileShowThreadRef = useRef(mobileShowThread);
+  mobileShowThreadRef.current = mobileShowThread;
+  const syncQueueRef = useRef<Promise<void>>(Promise.resolve());
   const lastScrolledKeyRef = useRef<string>("");
   const forceScrollRef = useRef<boolean>(true);
+  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(false);
+
+  useEffect(() => {
+    const mq = window.matchMedia("(max-width: 900px)");
+    const syncViewport = () => setIsMobileViewport(mq.matches);
+    syncViewport();
+    mq.addEventListener("change", syncViewport);
+    return () => mq.removeEventListener("change", syncViewport);
+  }, []);
+
+  const canMarkActiveThreadRead = useCallback(() => {
+    if (typeof window === "undefined") return false;
+    const isMobile = window.matchMedia("(max-width: 900px)").matches;
+    return !isMobile || mobileShowThreadRef.current;
+  }, []);
+
+  const runSerializedSync = useCallback((fn: () => Promise<void>) => {
+    syncQueueRef.current = syncQueueRef.current.then(fn, fn);
+    return syncQueueRef.current;
+  }, []);
 
   const activeThread = useMemo(
     () => threads.find((t) => t.id === activeThreadId) ?? null,
@@ -172,18 +188,17 @@ export function ChatWorkspace({
     return groups;
   }, [messages]);
 
-  // Cerrar visor o selector con Escape
+  // Cerrar selector de cotizaciones con Escape
   useEffect(() => {
-    if (!lightboxMsg && !quoteModalOpen) return;
+    if (!quoteModalOpen) return;
     function handleKeyDown(ev: KeyboardEvent) {
       if (ev.key === "Escape") {
-        setLightboxMsg(null);
         setQuoteModalOpen(false);
       }
     }
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [lightboxMsg, quoteModalOpen]);
+  }, [quoteModalOpen]);
 
   const notifyShellUnread = useCallback(() => {
     window.dispatchEvent(new CustomEvent("yerusa:chat-updated"));
@@ -285,16 +300,30 @@ export function ChatWorkspace({
     return () => window.clearTimeout(timer);
   }, [quoteModalOpen, quoteSearch, fetchShareableQuotes]);
 
-  // Carga inicial / cambio de hilo
+  // Carga inicial / cambio de hilo / apertura en móvil
   useEffect(() => {
     forceScrollRef.current = true;
     if (activeThreadId) {
+      const shouldMarkRead = !isMobileViewport || mobileShowThread;
+      if (isMobileViewport && !mobileShowThread) {
+        // En móvil, mientras se muestra la lista de hilos no abrir ni marcar leído
+        setLoadingMessages(false);
+        return;
+      }
       setLoadingMessages(true);
-      void loadThreadMessages(activeThreadId, true);
+      void runSerializedSync(async () => {
+        await loadThreadMessages(activeThreadId, shouldMarkRead);
+      });
     } else {
       setLoadingMessages(false);
     }
-  }, [activeThreadId, loadThreadMessages]);
+  }, [
+    activeThreadId,
+    mobileShowThread,
+    isMobileViewport,
+    loadThreadMessages,
+    runSerializedSync,
+  ]);
 
   // Auto-scroll fiable al último mensaje al abrir hilo, llegar SSE o enviar
   const lastMessageId = messages[messages.length - 1]?.id ?? "";
@@ -316,42 +345,60 @@ export function ChatWorkspace({
     return () => window.cancelAnimationFrame(raf);
   }, [activeThreadId, lastMessageId, messages.length, loadingMessages]);
 
-  // SSE en vivo + fallback polling cada 6s
+  // SSE en vivo + fallback polling cada 6s (serializados para evitar carrera en unreadCount)
   useEffect(() => {
     const es = new EventSource("/api/chat/stream");
     es.addEventListener("connected", () => {
       setLiveStatus("live");
     });
     es.addEventListener("chat", (ev) => {
+      let threadIdFromEvent: string | undefined;
       try {
         const parsed = JSON.parse((ev as MessageEvent).data) as {
           threadId?: string;
         };
-        void refreshThreads(true);
-        if (parsed.threadId && parsed.threadId === activeThreadIdRef.current) {
-          forceScrollRef.current = true;
-          void loadThreadMessages(parsed.threadId, true);
-        }
+        threadIdFromEvent = parsed.threadId;
       } catch {
-        void refreshThreads(true);
+        threadIdFromEvent = undefined;
       }
+      void runSerializedSync(async () => {
+        const currentThreadId = activeThreadIdRef.current;
+        const shouldMarkRead = canMarkActiveThreadRead();
+        if (
+          threadIdFromEvent &&
+          threadIdFromEvent === currentThreadId &&
+          shouldMarkRead
+        ) {
+          forceScrollRef.current = true;
+          await loadThreadMessages(threadIdFromEvent, true);
+        }
+        await refreshThreads(true);
+      });
     });
     es.onerror = () => {
       setLiveStatus("polling");
     };
 
     const interval = setInterval(() => {
-      void refreshThreads(true);
-      if (activeThreadIdRef.current) {
-        void loadThreadMessages(activeThreadIdRef.current, true);
-      }
+      void runSerializedSync(async () => {
+        const currentThreadId = activeThreadIdRef.current;
+        if (currentThreadId && canMarkActiveThreadRead()) {
+          await loadThreadMessages(currentThreadId, true);
+        }
+        await refreshThreads(true);
+      });
     }, 6000);
 
     return () => {
       es.close();
       clearInterval(interval);
     };
-  }, [loadThreadMessages, refreshThreads]);
+  }, [
+    canMarkActiveThreadRead,
+    loadThreadMessages,
+    refreshThreads,
+    runSerializedSync,
+  ]);
 
   function handleSelectThread(threadId: string) {
     setError(null);
@@ -362,6 +409,7 @@ export function ChatWorkspace({
       setLoadingMessages(true);
     }
     forceScrollRef.current = true;
+    mobileShowThreadRef.current = true;
     setActiveThreadId(threadId);
     setMobileShowThread(true);
   }
@@ -372,7 +420,9 @@ export function ChatWorkspace({
     setErrorTarget(null);
     setLoadingMessages(true);
     forceScrollRef.current = true;
-    void loadThreadMessages(activeThreadId, true);
+    void runSerializedSync(async () => {
+      await loadThreadMessages(activeThreadId, canMarkActiveThreadRead());
+    });
   }
 
   function handleOpenQuotePicker() {
@@ -459,7 +509,7 @@ export function ChatWorkspace({
             : [...prev, data.message]
         );
       }
-      await refreshThreads(true);
+      await runSerializedSync(() => refreshThreads(true));
     } catch {
       setError("Error de conexión al enviar el mensaje.");
       setErrorTarget("send");
@@ -739,21 +789,12 @@ export function ChatWorkspace({
                                 </div>
 
                                 {hasPhoto && msg.imageData && (
-                                  <button
-                                    type="button"
-                                    className="chat-bubble-photo-btn"
-                                    onClick={() => setLightboxMsg(msg)}
-                                    aria-label={`Ampliar foto${
-                                      msg.imageName ? ` ${msg.imageName}` : ""
-                                    }`}
-                                  >
-                                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                                    <img
-                                      src={msg.imageData}
-                                      alt={msg.imageName ?? "Foto compartida en chat"}
-                                      className="chat-bubble-photo"
-                                    />
-                                  </button>
+                                  /* eslint-disable-next-line @next/next/no-img-element */
+                                  <img
+                                    src={msg.imageData}
+                                    alt={msg.imageName ?? "Foto compartida en chat"}
+                                    className="chat-bubble-photo"
+                                  />
                                 )}
 
                                 {hasQuote && (
@@ -1072,60 +1113,6 @@ export function ChatWorkspace({
                 )}
               </div>
             </div>
-          </div>
-        </div>
-      )}
-
-      {/* Visor ampliado de foto (lightbox) */}
-      {lightboxMsg && lightboxMsg.imageData && (
-        <div
-          className="chat-lightbox-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Visor de foto ampliada"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setLightboxMsg(null);
-          }}
-        >
-          <div className="chat-lightbox-card">
-            <div className="chat-lightbox-header">
-              <div className="chat-lightbox-meta">
-                <strong>{lightboxMsg.senderName}</strong>
-                <span className="tabular">
-                  {formatDateSeparatorDO(lightboxMsg.createdAt)} ·{" "}
-                  {formatTimeDO(lightboxMsg.createdAt)}
-                </span>
-              </div>
-              <button
-                type="button"
-                className="btn btn-outline btn-sm chat-lightbox-close-btn"
-                aria-label="Cerrar visor"
-                onClick={() => setLightboxMsg(null)}
-              >
-                Cerrar
-              </button>
-            </div>
-            <div className="chat-lightbox-body">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={lightboxMsg.imageData}
-                alt={lightboxMsg.imageName ?? "Foto ampliada"}
-                className="chat-lightbox-img"
-              />
-            </div>
-            {(lightboxMsg.body || lightboxMsg.imageName) && (
-              <div className="chat-lightbox-footer">
-                {lightboxMsg.body && <p>{lightboxMsg.body}</p>}
-                {lightboxMsg.imageName && (
-                  <span className="chat-lightbox-filename">
-                    {lightboxMsg.imageName}
-                    {lightboxMsg.imageSize
-                      ? ` · ${formatBytesLabel(lightboxMsg.imageSize)}`
-                      : ""}
-                  </span>
-                )}
-              </div>
-            )}
           </div>
         </div>
       )}

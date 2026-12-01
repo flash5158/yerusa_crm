@@ -138,9 +138,11 @@ export default async function ConfigurationPage() {
         </div>
 
         <div className="toolbar-actions">
-          <Link href="/facturacion/secuencias" className="btn btn-outline">
-            Revisar secuencias
-          </Link>
+          {isAdmin && (
+            <Link href="/facturacion/secuencias" className="btn btn-outline">
+              Revisar secuencias
+            </Link>
+          )}
           <Link href="/facturacion" className="btn btn-primary">
             Ir a Facturación
           </Link>

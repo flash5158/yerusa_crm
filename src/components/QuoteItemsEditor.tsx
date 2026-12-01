@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import {
   formatCurrency,
   formatDOP,
@@ -47,6 +47,47 @@ export function QuoteItemsEditor({
   travelerCounts,
   allowCategoryPricing = false,
 }: QuoteItemsEditorProps) {
+  const [draftNumbers, setDraftNumbers] = useState<Record<string, string>>({});
+
+  function numKey(index: number, field: string) {
+    return `${index}:${field}`;
+  }
+
+  function getNumDisplay(
+    index: number,
+    field: string,
+    value: number | null | undefined
+  ): string {
+    const key = numKey(index, field);
+    if (draftNumbers[key] !== undefined) return draftNumbers[key];
+    return value === null || value === undefined ? "" : String(value);
+  }
+
+  function handleNumChange(
+    index: number,
+    field: "quantity" | "unitPrice" | "priceAdult" | "priceChild" | "priceInfant",
+    raw: string
+  ) {
+    const key = numKey(index, field);
+    setDraftNumbers((prev) => ({ ...prev, [key]: raw }));
+    if (raw.trim() === "") return;
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed)) {
+      updateRow(index, { [field]: parsed });
+    }
+  }
+
+  function handleNumBlur(index: number, field: string, raw: string) {
+    if (raw.trim() === "") return;
+    const key = numKey(index, field);
+    setDraftNumbers((prev) => {
+      if (prev[key] === undefined) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  }
+
   function updateRow(index: number, patch: Partial<EditableQuoteItem>) {
     const next = items.map((item, idx) =>
       idx === index ? { ...item, ...patch } : item
@@ -55,6 +96,7 @@ export function QuoteItemsEditor({
   }
 
   function toggleCategoryMode(index: number, useCategory: boolean) {
+    setDraftNumbers({});
     const row = items[index];
     if (!row) return;
     if (useCategory) {
@@ -101,6 +143,7 @@ export function QuoteItemsEditor({
 
   function removeRow(index: number) {
     if (items.length <= 1) return;
+    setDraftNumbers({});
     onChange(items.filter((_, idx) => idx !== index));
   }
 
@@ -259,14 +302,16 @@ export function QuoteItemsEditor({
                             type="number"
                             min="0"
                             step="0.01"
+                            required
                             disabled={disabled}
                             className="field-input field-input-compact tabular"
                             aria-label={`Tarifa adulto partida ${idx + 1}`}
-                            value={item.priceAdult ?? 0}
+                            value={getNumDisplay(idx, "priceAdult", item.priceAdult ?? 0)}
                             onChange={(e) =>
-                              updateRow(idx, {
-                                priceAdult: Number(e.target.value || 0),
-                              })
+                              handleNumChange(idx, "priceAdult", e.target.value)
+                            }
+                            onBlur={(e) =>
+                              handleNumBlur(idx, "priceAdult", e.target.value)
                             }
                           />
                         </label>
@@ -276,14 +321,16 @@ export function QuoteItemsEditor({
                             type="number"
                             min="0"
                             step="0.01"
+                            required
                             disabled={disabled}
                             className="field-input field-input-compact tabular"
                             aria-label={`Tarifa niño partida ${idx + 1}`}
-                            value={item.priceChild ?? 0}
+                            value={getNumDisplay(idx, "priceChild", item.priceChild ?? 0)}
                             onChange={(e) =>
-                              updateRow(idx, {
-                                priceChild: Number(e.target.value || 0),
-                              })
+                              handleNumChange(idx, "priceChild", e.target.value)
+                            }
+                            onBlur={(e) =>
+                              handleNumBlur(idx, "priceChild", e.target.value)
                             }
                           />
                         </label>
@@ -293,14 +340,16 @@ export function QuoteItemsEditor({
                             type="number"
                             min="0"
                             step="0.01"
+                            required
                             disabled={disabled}
                             className="field-input field-input-compact tabular"
                             aria-label={`Tarifa infante partida ${idx + 1}`}
-                            value={item.priceInfant ?? 0}
+                            value={getNumDisplay(idx, "priceInfant", item.priceInfant ?? 0)}
                             onChange={(e) =>
-                              updateRow(idx, {
-                                priceInfant: Number(e.target.value || 0),
-                              })
+                              handleNumChange(idx, "priceInfant", e.target.value)
+                            }
+                            onBlur={(e) =>
+                              handleNumBlur(idx, "priceInfant", e.target.value)
                             }
                           />
                         </label>
@@ -316,11 +365,12 @@ export function QuoteItemsEditor({
                           className="field-input field-input-compact tabular"
                           style={{ width: 72 }}
                           aria-label={`Cantidad partida ${idx + 1}`}
-                          value={item.quantity}
+                          value={getNumDisplay(idx, "quantity", item.quantity)}
                           onChange={(e) =>
-                            updateRow(idx, {
-                              quantity: Number(e.target.value || 0),
-                            })
+                            handleNumChange(idx, "quantity", e.target.value)
+                          }
+                          onBlur={(e) =>
+                            handleNumBlur(idx, "quantity", e.target.value)
                           }
                         />
                         <span className="single-price-x">×</span>
@@ -332,11 +382,12 @@ export function QuoteItemsEditor({
                           disabled={disabled}
                           className="field-input field-input-compact tabular"
                           aria-label={`Precio unitario partida ${idx + 1}`}
-                          value={item.unitPrice}
+                          value={getNumDisplay(idx, "unitPrice", item.unitPrice)}
                           onChange={(e) =>
-                            updateRow(idx, {
-                              unitPrice: Number(e.target.value || 0),
-                            })
+                            handleNumChange(idx, "unitPrice", e.target.value)
+                          }
+                          onBlur={(e) =>
+                            handleNumBlur(idx, "unitPrice", e.target.value)
                           }
                         />
                       </div>
@@ -508,13 +559,15 @@ export function QuoteItemsEditor({
                           type="number"
                           min="0"
                           step="0.01"
+                          required
                           disabled={disabled}
                           className="field-input tabular"
-                          value={item.priceAdult ?? 0}
+                          value={getNumDisplay(idx, "priceAdult", item.priceAdult ?? 0)}
                           onChange={(e) =>
-                            updateRow(idx, {
-                              priceAdult: Number(e.target.value || 0),
-                            })
+                            handleNumChange(idx, "priceAdult", e.target.value)
+                          }
+                          onBlur={(e) =>
+                            handleNumBlur(idx, "priceAdult", e.target.value)
                           }
                         />
                       </div>
@@ -526,13 +579,15 @@ export function QuoteItemsEditor({
                           type="number"
                           min="0"
                           step="0.01"
+                          required
                           disabled={disabled}
                           className="field-input tabular"
-                          value={item.priceChild ?? 0}
+                          value={getNumDisplay(idx, "priceChild", item.priceChild ?? 0)}
                           onChange={(e) =>
-                            updateRow(idx, {
-                              priceChild: Number(e.target.value || 0),
-                            })
+                            handleNumChange(idx, "priceChild", e.target.value)
+                          }
+                          onBlur={(e) =>
+                            handleNumBlur(idx, "priceChild", e.target.value)
                           }
                         />
                       </div>
@@ -544,13 +599,15 @@ export function QuoteItemsEditor({
                           type="number"
                           min="0"
                           step="0.01"
+                          required
                           disabled={disabled}
                           className="field-input tabular"
-                          value={item.priceInfant ?? 0}
+                          value={getNumDisplay(idx, "priceInfant", item.priceInfant ?? 0)}
                           onChange={(e) =>
-                            updateRow(idx, {
-                              priceInfant: Number(e.target.value || 0),
-                            })
+                            handleNumChange(idx, "priceInfant", e.target.value)
+                          }
+                          onBlur={(e) =>
+                            handleNumBlur(idx, "priceInfant", e.target.value)
                           }
                         />
                       </div>
@@ -572,11 +629,12 @@ export function QuoteItemsEditor({
                         required
                         disabled={disabled}
                         className="field-input tabular"
-                        value={item.quantity}
+                        value={getNumDisplay(idx, "quantity", item.quantity)}
                         onChange={(e) =>
-                          updateRow(idx, {
-                            quantity: Number(e.target.value || 0),
-                          })
+                          handleNumChange(idx, "quantity", e.target.value)
+                        }
+                        onBlur={(e) =>
+                          handleNumBlur(idx, "quantity", e.target.value)
                         }
                       />
                     </div>
@@ -591,11 +649,12 @@ export function QuoteItemsEditor({
                         required
                         disabled={disabled}
                         className="field-input tabular"
-                        value={item.unitPrice}
+                        value={getNumDisplay(idx, "unitPrice", item.unitPrice)}
                         onChange={(e) =>
-                          updateRow(idx, {
-                            unitPrice: Number(e.target.value || 0),
-                          })
+                          handleNumChange(idx, "unitPrice", e.target.value)
+                        }
+                        onBlur={(e) =>
+                          handleNumBlur(idx, "unitPrice", e.target.value)
                         }
                       />
                     </div>

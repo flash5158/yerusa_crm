@@ -1,5 +1,11 @@
 import { NextResponse } from "next/server";
-import { hashPassword, requireApiAuth, verifyGenericPassword, verifyPassword } from "@/lib/auth";
+import {
+  createSessionCookieHeader,
+  hashPassword,
+  requireApiAuth,
+  verifyGenericPassword,
+  verifyPassword,
+} from "@/lib/auth";
 import { prisma } from "@/lib/db";
 
 // POST /api/auth/me/password — el usuario cambia SU propia contraseña.
@@ -81,13 +87,28 @@ export async function POST(request: Request) {
     );
   }
 
-  await prisma.user.update({
+  const updatedUser = await prisma.user.update({
     where: { id: user.id },
     data: {
       passwordHash: await hashPassword(newPassword),
       tokenVersion: { increment: 1 },
     },
+    select: { tokenVersion: true },
   });
 
-  return NextResponse.json({ ok: true });
+  // Renueva la cookie de la sesión actual con el nuevo tokenVersion para no
+  // expulsar al usuario que acaba de cambiar su propia contraseña; las demás
+  // sesiones (otros dispositivos) siguen revocadas por el incremento.
+  const forwardedProto = request.headers.get("x-forwarded-proto");
+  const isHttps =
+    forwardedProto === "https" || request.url.startsWith("https://");
+  const cookieHeader = await createSessionCookieHeader(
+    user,
+    isHttps,
+    updatedUser.tokenVersion
+  );
+
+  const response = NextResponse.json({ ok: true });
+  response.cookies.set(cookieHeader);
+  return response;
 }

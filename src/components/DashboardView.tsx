@@ -536,7 +536,7 @@ export function DashboardView({ user, summary }: DashboardViewProps) {
         </div>
       </div>
 
-      {summary.sequenceAlerts.length > 0 && (
+      {summary.role === "ADMIN" && summary.sequenceAlerts.length > 0 && (
         <div className="alert-banner" role="status">
           <div>
             <strong>Alerta operativa de secuencias NCF:</strong>{" "}

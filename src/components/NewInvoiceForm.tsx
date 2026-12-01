@@ -65,6 +65,7 @@ interface NewInvoiceFormProps {
   sequences: SequenceAvailabilityRow[];
   initialClientId?: string;
   initialQuoteId?: string;
+  isAdmin?: boolean;
 }
 
 // Excluye B04/E34 porque las Notas de Crédito requieren NCF modificado desde la factura original
@@ -78,6 +79,7 @@ export function NewInvoiceForm({
   sequences,
   initialClientId,
   initialQuoteId,
+  isAdmin = false,
 }: NewInvoiceFormProps) {
   const router = useRouter();
 
@@ -207,11 +209,24 @@ export function NewInvoiceForm({
     return validateRncOrCedula(trimmed);
   }, [buyerRncOrCedula]);
 
+  const selectedQuote = useMemo(
+    () =>
+      sourceMode === "QUOTE"
+        ? acceptedQuotes.find((q) => q.id === selectedQuoteId) ?? null
+        : null,
+    [sourceMode, acceptedQuotes, selectedQuoteId]
+  );
+
+  const effectiveItems = selectedQuote ? selectedQuote.items : items;
+
   const computedTotal = useMemo(() => {
+    if (selectedQuote) {
+      return round2(selectedQuote.total);
+    }
     let taxable = 0;
     let exempt = 0;
     let itbis = 0;
-    for (const item of items) {
+    for (const item of effectiveItems) {
       const qty = Number.isFinite(item.quantity) ? item.quantity : 0;
       const price = Number.isFinite(item.unitPrice) ? item.unitPrice : 0;
       const sub = round2(qty * price);
@@ -223,7 +238,7 @@ export function NewInvoiceForm({
       }
     }
     return round2(taxable + exempt + itbis);
-  }, [items]);
+  }, [selectedQuote, effectiveItems]);
 
   const isE32Rfce = ncfType === "E32" && computedTotal < RFCE_THRESHOLD_DOP;
   const requiresBuyerRnc = ncfType === "B01" || ncfType === "E31";
@@ -238,7 +253,9 @@ export function NewInvoiceForm({
     }
     if (!activeAvailableSequence) {
       setError(
-        `No hay una secuencia activa y vigente disponible para ${ncfType}. Revise Secuencias NCF antes de emitir.`
+        isAdmin
+          ? `No hay una secuencia activa y vigente disponible para ${ncfType}. Revise Secuencias NCF antes de emitir.`
+          : `No hay una secuencia activa y vigente disponible para ${ncfType}. Solicita a un administrador configurar un rango autorizado.`
       );
       return;
     }
@@ -265,7 +282,7 @@ export function NewInvoiceForm({
           dueDate:
             paymentType === "CREDITO" && dueDate ? `${dueDate}T23:59:59` : null,
           notes: notes.trim() || null,
-          items,
+          items: effectiveItems,
         }),
       });
       const data = await res.json();
@@ -302,11 +319,13 @@ export function NewInvoiceForm({
             vigente y calcula el ITBIS (18%) línea por línea.
           </p>
         </div>
-        <div className="toolbar-actions">
-          <Link href="/facturacion/secuencias" className="btn btn-outline">
-            Ver secuencias NCF
-          </Link>
-        </div>
+        {isAdmin && (
+          <div className="toolbar-actions">
+            <Link href="/facturacion/secuencias" className="btn btn-outline">
+              Ver secuencias NCF
+            </Link>
+          </div>
+        )}
       </div>
 
       {error && (
@@ -661,14 +680,20 @@ export function NewInvoiceForm({
                   ) : (
                     <div style={{ fontSize: 13, color: "var(--status-danger-fg)" }}>
                       No hay secuencia activa, vigente y dentro de rango para{" "}
-                      <strong>{ncfType}</strong>. La emisión está bloqueada hasta
-                      registrar un rango autorizado en{" "}
-                      <Link
-                        href="/facturacion/secuencias"
-                        style={{ fontWeight: 600, textDecoration: "underline" }}
-                      >
-                        Secuencias NCF
-                      </Link>
+                      <strong>{ncfType}</strong>. La emisión está bloqueada hasta{" "}
+                      {isAdmin ? (
+                        <>
+                          registrar un rango autorizado en{" "}
+                          <Link
+                            href="/facturacion/secuencias"
+                            style={{ fontWeight: 600, textDecoration: "underline" }}
+                          >
+                            Secuencias NCF
+                          </Link>
+                        </>
+                      ) : (
+                        "que un administrador registre un rango autorizado"
+                      )}
                       .
                     </div>
                   )}
@@ -687,10 +712,36 @@ export function NewInvoiceForm({
             </span>
           </div>
           <div className="card-body">
+            {selectedQuote && (
+              <div
+                className="alert-banner"
+                role="status"
+                style={{ marginBottom: 14 }}
+              >
+                <div>
+                  <strong>
+                    Cotización {selectedQuote.quoteNumber} en modo solo lectura:
+                  </strong>{" "}
+                  Se facturarán exactamente las partidas originales de la cotización
+                  por un total de{" "}
+                  <strong className="tabular">
+                    {formatDOP(selectedQuote.total)}
+                  </strong>
+                  {selectedQuote.currency === "USD" && selectedQuote.exchangeRate
+                    ? ` (convertido desde ${formatCurrency(
+                        selectedQuote.originalTotal,
+                        "USD"
+                      )} @ ${selectedQuote.exchangeRate.toFixed(2)} DOP/USD)`
+                    : ""}
+                  .
+                </div>
+              </div>
+            )}
+
             <QuoteItemsEditor
-              items={items}
+              items={effectiveItems}
               onChange={setItems}
-              disabled={submitting}
+              disabled={submitting || sourceMode === "QUOTE"}
             />
 
             <div className="field-group" style={{ marginTop: 16 }}>

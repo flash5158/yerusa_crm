@@ -2,7 +2,11 @@
 
 import React, { useState } from "react";
 import { useRouter } from "next/navigation";
-import { formatOrderNumber, type QuoteOrderSettings } from "@/lib/settings";
+import {
+  formatOrderNumber,
+  normalizeOrderPrefix,
+  type QuoteOrderSettings,
+} from "@/lib/settings";
 
 interface QuoteOrderSettingsCardProps {
   initialSettings: QuoteOrderSettings;
@@ -37,11 +41,12 @@ export function QuoteOrderSettingsCard({
     setSaving(true);
 
     try {
+      const normalizedPrefix = normalizeOrderPrefix(prefix);
       const res = await fetch("/api/settings", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          prefix: prefix.trim().toUpperCase(),
+          prefix: normalizedPrefix,
           nextNumber: Number.parseInt(nextNumber, 10),
         }),
       });

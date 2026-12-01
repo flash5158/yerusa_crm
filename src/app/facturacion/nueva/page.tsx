@@ -137,6 +137,7 @@ export default async function NewInvoicePage({
         sequences={sequences}
         initialClientId={searchParams?.clientId}
         initialQuoteId={searchParams?.quoteId}
+        isAdmin={user.role === "ADMIN"}
       />
     </AppShell>
   );

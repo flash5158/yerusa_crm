@@ -1,4 +1,5 @@
 import React from "react";
+import { redirect } from "next/navigation";
 import { requirePageUser, sequenceUsageCountSelect } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { AppShell } from "@/components/AppShell";
@@ -16,6 +17,9 @@ export const dynamic = "force-dynamic";
 
 export default async function SequencesPage() {
   const user = await requirePageUser();
+  if (user.role !== "ADMIN") {
+    redirect("/");
+  }
 
   const sequencesRaw = await prisma.ncfSequence.findMany({
     orderBy: [{ series: "asc" }, { ncfType: "asc" }, { createdAt: "desc" }],

@@ -1,6 +1,7 @@
 import { prisma } from "./db";
 
-const MAX_ATTEMPTS = 5;
+const EMAIL_MAX_ATTEMPTS = 5;
+const IP_MAX_ATTEMPTS = 20;
 const WINDOW_MS = 15 * 60 * 1000; // 15 minutos
 const BLOCK_MS = 15 * 60 * 1000; // 15 minutos
 
@@ -18,11 +19,18 @@ export function getClientIp(request: Request): string {
 function getRateLimitKeys(ip: string, email: string): string[] {
   const normalizedIp = ip.trim() || "unknown";
   const normalizedEmail = email.trim().toLowerCase();
-  const keys = [`ip:${normalizedIp}`];
+  const keys: string[] = [];
+  if (normalizedIp !== "unknown") {
+    keys.push(`ip:${normalizedIp}`);
+  }
   if (normalizedEmail) {
     keys.push(`email:${normalizedEmail}`);
   }
   return keys;
+}
+
+function getMaxAttemptsForKey(key: string): number {
+  return key.startsWith("ip:") ? IP_MAX_ATTEMPTS : EMAIL_MAX_ATTEMPTS;
 }
 
 export async function checkLoginRateLimit(
@@ -33,6 +41,9 @@ export async function checkLoginRateLimit(
   | { allowed: false; retryAfterMinutes: number; message: string }
 > {
   const keys = getRateLimitKeys(ip, email);
+  if (keys.length === 0) {
+    return { allowed: true };
+  }
   const records = await prisma.loginAttempt.findMany({
     where: { key: { in: keys } },
   });
@@ -66,6 +77,7 @@ export async function recordFailedLoginAttempt(
   email: string
 ): Promise<void> {
   const keys = getRateLimitKeys(ip, email);
+  if (keys.length === 0) return;
   const now = new Date();
   const nowMs = now.getTime();
 
@@ -95,8 +107,9 @@ export async function recordFailedLoginAttempt(
         });
       } else {
         const nextAttempts = existing.attempts + 1;
+        const maxAttempts = getMaxAttemptsForKey(key);
         const blockedUntil =
-          nextAttempts >= MAX_ATTEMPTS
+          nextAttempts >= maxAttempts
             ? new Date(nowMs + BLOCK_MS)
             : existing.blockedUntil;
         await tx.loginAttempt.update({
@@ -116,6 +129,7 @@ export async function clearLoginAttempts(
   email: string
 ): Promise<void> {
   const keys = getRateLimitKeys(ip, email);
+  if (keys.length === 0) return;
   await prisma.loginAttempt.deleteMany({
     where: { key: { in: keys } },
   });

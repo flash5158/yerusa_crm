@@ -204,6 +204,7 @@ export function QuoteDetailView({ initialQuote }: QuoteDetailViewProps) {
   const [convertNotes, setConvertNotes] = useState("");
   const [converting, setConverting] = useState(false);
   const [convertError, setConvertError] = useState<string | null>(null);
+  const [deletingQuote, setDeletingQuote] = useState(false);
 
   const activeInvoice = quote.invoices.find((inv) => inv.status !== "ANULADA");
   const canEditItems = !activeInvoice;
@@ -385,17 +386,56 @@ export function QuoteDetailView({ initialQuote }: QuoteDetailViewProps) {
 
   async function handleSaveEdits(e: React.FormEvent) {
     e.preventDefault();
-    setSaving(true);
     setError(null);
     setSuccessMsg(null);
+
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const issueDateStr = toDateInput(quote.issueDate);
+
+    if (editValidUntil && issueDateStr && editValidUntil < issueDateStr) {
+      setError("La fecha de vigencia no puede ser anterior a la fecha de emisión.");
+      return;
+    }
+
+    for (let i = 0; i < editTravelers.length; i++) {
+      const t = editTravelers[i];
+      if (!t.fullName.trim()) {
+        setError(`El nombre completo del viajero #${i + 1} no puede estar vacío.`);
+        return;
+      }
+      if (t.birthDate && t.birthDate > todayStr) {
+        setError(
+          `La fecha de nacimiento del viajero "${t.fullName.trim()}" no puede ser futura.`
+        );
+        return;
+      }
+    }
+
+    if (editItems.length === 0) {
+      setError("Debe incluir al menos una partida en la cotización.");
+      return;
+    }
+
+    for (let i = 0; i < editItems.length; i++) {
+      const it = editItems[i];
+      if (!it.description.trim()) {
+        setError(`La descripción de la partida #${i + 1} no puede estar vacía.`);
+        return;
+      }
+      if (!Number.isFinite(it.quantity) || it.quantity <= 0) {
+        setError(`La cantidad de la partida #${i + 1} debe ser mayor que cero.`);
+        return;
+      }
+    }
 
     if (editCurrency === "USD" && !editParsedRate) {
       setError(
         "Para cotizaciones en USD debe indicar la tasa de cambio del día (DOP por 1 USD)."
       );
-      setSaving(false);
       return;
     }
+
+    setSaving(true);
 
     try {
       const res = await fetch(`/api/quotes/${quote.id}`, {
@@ -417,7 +457,10 @@ export function QuoteDetailView({ initialQuote }: QuoteDetailViewProps) {
             relationship: t.relationship,
             order: idx + 1,
           })),
-          items: editItems,
+          items: editItems.map((it) => ({
+            ...it,
+            description: it.description.trim(),
+          })),
         }),
       });
       const data = await res.json();
@@ -437,9 +480,18 @@ export function QuoteDetailView({ initialQuote }: QuoteDetailViewProps) {
 
   async function handleConvertToInvoice(e: React.FormEvent) {
     e.preventDefault();
-    setConverting(true);
     setConvertError(null);
     setError(null);
+
+    const todayStr = new Date().toISOString().slice(0, 10);
+    if (paymentType === "CREDITO" && dueDate && dueDate < todayStr) {
+      setConvertError(
+        "La fecha de vencimiento de pago no puede ser anterior a la fecha de emisión."
+      );
+      return;
+    }
+
+    setConverting(true);
 
     try {
       const res = await fetch(`/api/quotes/${quote.id}/convert`, {
@@ -484,14 +536,22 @@ export function QuoteDetailView({ initialQuote }: QuoteDetailViewProps) {
     ) {
       return;
     }
-    const res = await fetch(`/api/quotes/${quote.id}`, { method: "DELETE" });
-    const data = await res.json();
-    if (!res.ok) {
-      setError(data.error || "No se pudo eliminar la cotización.");
-      return;
+    setDeletingQuote(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/quotes/${quote.id}`, { method: "DELETE" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(data.error || "No se pudo eliminar la cotización.");
+        return;
+      }
+      router.push("/cotizaciones");
+      router.refresh();
+    } catch {
+      setError("Error de conexión al eliminar la cotización.");
+    } finally {
+      setDeletingQuote(false);
     }
-    router.push("/cotizaciones");
-    router.refresh();
   }
 
   const displayOrderNumber = quote.orderNumber ?? quote.quoteNumber;
@@ -551,7 +611,12 @@ export function QuoteDetailView({ initialQuote }: QuoteDetailViewProps) {
               className="field-input field-input-compact"
               style={{ width: "auto" }}
               value={quote.status}
-              disabled={saving}
+              disabled={saving || Boolean(activeInvoice)}
+              title={
+                activeInvoice
+                  ? "No se puede cambiar el estado porque ya tiene una factura activa"
+                  : undefined
+              }
               onChange={(e) =>
                 handleStatusChange(e.target.value as QuoteStatus)
               }
@@ -606,9 +671,10 @@ export function QuoteDetailView({ initialQuote }: QuoteDetailViewProps) {
               <button
                 type="button"
                 className="btn btn-outline"
+                disabled={deletingQuote || saving}
                 onClick={handleDeleteQuote}
               >
-                Eliminar
+                {deletingQuote ? "Eliminando..." : "Eliminar"}
               </button>
             )}
           </div>

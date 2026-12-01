@@ -106,11 +106,13 @@ export interface InvoiceDetailData {
 interface InvoiceDetailViewProps {
   initialInvoice: InvoiceDetailData;
   initialDaysSinceInvoice: number;
+  isAdmin: boolean;
 }
 
 export function InvoiceDetailView({
   initialInvoice,
   initialDaysSinceInvoice,
+  isAdmin,
 }: InvoiceDetailViewProps) {
   const router = useRouter();
   const [invoice, setInvoice] = useState<InvoiceDetailData>(initialInvoice);
@@ -149,6 +151,21 @@ export function InvoiceDetailView({
   const originalBase = round2(
     invoice.subtotalTaxable + invoice.subtotalExempt
   );
+  const alreadyCreditedBase = round2(
+    invoice.creditNotes.reduce((sum, cn) => sum + cn.amountWithoutItbis, 0)
+  );
+  const alreadyCreditedTotal = round2(
+    invoice.creditNotes.reduce((sum, cn) => sum + cn.totalAmount, 0)
+  );
+  const remainingBase = within30Days
+    ? Math.max(0, round2(originalBase - alreadyCreditedBase))
+    : Math.max(
+        0,
+        Math.min(
+          round2(originalBase - alreadyCreditedBase),
+          round2(originalBase - alreadyCreditedTotal)
+        )
+      );
 
   const cnPreview = useMemo(() => {
     if (cnModCode === 2) {
@@ -158,7 +175,7 @@ export function InvoiceDetailView({
     if (Number.isNaN(baseNum) || baseNum <= 0) {
       return { base: 0, itbis: 0, total: 0, itbisReturned: false };
     }
-    const base = round2(Math.min(baseNum, originalBase));
+    const base = round2(Math.min(baseNum, remainingBase));
     if (within30Days && originalBase > 0) {
       const itbis =
         Math.abs(base - originalBase) < 0.01
@@ -177,7 +194,7 @@ export function InvoiceDetailView({
       total: base,
       itbisReturned: false,
     };
-  }, [cnModCode, cnBaseAmount, originalBase, within30Days, invoice.itbisAmount]);
+  }, [cnModCode, cnBaseAmount, originalBase, remainingBase, within30Days, invoice.itbisAmount]);
 
   async function refreshInvoice() {
     const res = await fetch(`/api/invoices/${invoice.id}`);
@@ -260,9 +277,30 @@ export function InvoiceDetailView({
 
   async function handleCreateCreditNote(e: React.FormEvent) {
     e.preventDefault();
-    setCnSaving(true);
     setCnError(null);
     setError(null);
+
+    const trimmedReason = cnReason.trim();
+    if (trimmedReason.length < 3) {
+      setCnError("Indique el motivo de la nota de crédito (mínimo 3 caracteres).");
+      return;
+    }
+
+    if (cnModCode === 1) {
+      const parsedBase = Number(cnBaseAmount);
+      if (!Number.isFinite(parsedBase) || parsedBase <= 0) {
+        setCnError("Para anulación o devolución, el monto base debe ser mayor que cero.");
+        return;
+      }
+      if (parsedBase > remainingBase + 0.01) {
+        setCnError(
+          `El monto base supera el saldo restante por acreditar (${formatDOP(remainingBase)}).`
+        );
+        return;
+      }
+    }
+
+    setCnSaving(true);
 
     try {
       const res = await fetch(`/api/invoices/${invoice.id}/credit-note`, {
@@ -272,7 +310,7 @@ export function InvoiceDetailView({
           ncfType: cnType,
           modifiedNcf: cnModifiedNcf.trim(),
           modificationCode: cnModCode,
-          reason: cnReason.trim(),
+          reason: trimmedReason,
           amountWithoutItbis: cnModCode === 2 ? 0 : Number(cnBaseAmount),
         }),
       });
@@ -414,24 +452,28 @@ export function InvoiceDetailView({
                     setCnError(null);
                     setCnModifiedNcf(invoice.ncf);
                     setCnType(invoice.isElectronic ? "E34" : "B04");
-                    setCnBaseAmount(String(originalBase));
+                    setCnBaseAmount(String(remainingBase));
                     setCnOpen(true);
                   }}
                 >
                   Nota de crédito (E34 / B04)
                 </button>
-                <button
-                  type="button"
-                  className="btn btn-outline"
-                  disabled={busyAction}
-                  onClick={() => {
-                    setAnnulError(null);
-                    setAnnulReason("Anulación solicitada por el cliente");
-                    setAnnulOpen(true);
-                  }}
-                >
-                  Anular
-                </button>
+                {isAdmin &&
+                  invoice.status !== "SIMULADO_ENVIADO" &&
+                  invoice.creditNotes.length === 0 && (
+                    <button
+                      type="button"
+                      className="btn btn-outline"
+                      disabled={busyAction}
+                      onClick={() => {
+                        setAnnulError(null);
+                        setAnnulReason("Anulación solicitada por el cliente");
+                        setAnnulOpen(true);
+                      }}
+                    >
+                      Anular
+                    </button>
+                  )}
               </>
             )}
           </div>
@@ -1116,13 +1158,20 @@ export function InvoiceDetailView({
                     id="cn-base"
                     type="number"
                     step="0.01"
-                    min="0"
-                    max={originalBase}
+                    min={cnModCode === 1 ? "0.01" : "0"}
+                    max={remainingBase}
                     disabled={cnModCode === 2}
+                    required={cnModCode === 1}
                     className="field-input tabular"
                     value={cnModCode === 2 ? "0.00" : cnBaseAmount}
                     onChange={(e) => setCnBaseAmount(e.target.value)}
                   />
+                  {alreadyCreditedTotal > 0 && (
+                    <span style={{ fontSize: 11.5, color: "var(--ink-muted)" }}>
+                      Ya acreditado: {formatDOP(alreadyCreditedTotal)} · Restante
+                      sin ITBIS: {formatDOP(remainingBase)}
+                    </span>
+                  )}
                 </div>
               </div>
 
@@ -1134,6 +1183,7 @@ export function InvoiceDetailView({
                   id="cn-reason"
                   rows={2}
                   required
+                  minLength={3}
                   className="field-input"
                   placeholder="Ej.: Cancelación de reserva por cambio de fechas del pasajero..."
                   value={cnReason}

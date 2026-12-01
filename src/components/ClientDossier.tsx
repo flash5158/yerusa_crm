@@ -151,12 +151,14 @@ export function ClientDossier({
   const [fuDate, setFuDate] = useState(defaultTomorrowInput);
   const [fuNote, setFuNote] = useState("");
   const [fuSaving, setFuSaving] = useState(false);
+  const [busyFollowUpId, setBusyFollowUpId] = useState<string | null>(null);
 
   // Document form
   const [docName, setDocName] = useState("");
   const [docUrl, setDocUrl] = useState("");
   const [docNote, setDocNote] = useState("");
   const [docSaving, setDocSaving] = useState(false);
+  const [busyDocId, setBusyDocId] = useState<string | null>(null);
 
   const [deletingClient, setDeletingClient] = useState(false);
 
@@ -242,6 +244,8 @@ export function ClientDossier({
           status: string;
           issueDate: string;
           validUntil: string | null;
+          currency: string;
+          exchangeRate: number | null;
           total: number;
           _count?: { items: number };
         }) => ({
@@ -250,6 +254,8 @@ export function ClientDossier({
           status: q.status,
           issueDate: q.issueDate,
           validUntil: q.validUntil,
+          currency: q.currency,
+          exchangeRate: q.exchangeRate,
           total: q.total,
           itemsCount: q._count?.items ?? 0,
         })
@@ -349,7 +355,15 @@ export function ClientDossier({
 
   async function handleAddFollowUp(e: React.FormEvent) {
     e.preventDefault();
-    if (!fuNote.trim() || !fuDate) return;
+    const trimmedNote = fuNote.trim();
+    if (!fuDate) {
+      setPageError("Indica una fecha válida para el seguimiento.");
+      return;
+    }
+    if (!trimmedNote) {
+      setPageError("Indica la acción o nota del seguimiento (no puede estar vacía).");
+      return;
+    }
     setFuSaving(true);
     setPageError(null);
 
@@ -359,7 +373,7 @@ export function ClientDossier({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           dueDate: `${fuDate}T12:00:00`,
-          note: fuNote.trim(),
+          note: trimmedNote,
         }),
       });
       const data = await res.json();
@@ -377,39 +391,58 @@ export function ClientDossier({
   }
 
   async function handleToggleFollowUp(followUpId: string, nextDone: boolean) {
+    setBusyFollowUpId(followUpId);
     setPageError(null);
-    const res = await fetch(
-      `/api/clients/${client.id}/followups/${followUpId}`,
-      {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ done: nextDone }),
+    try {
+      const res = await fetch(
+        `/api/clients/${client.id}/followups/${followUpId}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ done: nextDone }),
+        }
+      );
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setPageError(data.error || "No se pudo actualizar el seguimiento.");
+        return;
       }
-    );
-    if (!res.ok) {
-      const data = await res.json();
-      setPageError(data.error || "No se pudo actualizar el seguimiento.");
-      return;
+      await reloadClient();
+    } catch {
+      setPageError("Error de conexión al actualizar el seguimiento.");
+    } finally {
+      setBusyFollowUpId(null);
     }
-    await reloadClient();
   }
 
   async function handleDeleteFollowUp(followUpId: string) {
+    setBusyFollowUpId(followUpId);
     setPageError(null);
-    const res = await fetch(
-      `/api/clients/${client.id}/followups/${followUpId}`,
-      { method: "DELETE" }
-    );
-    if (!res.ok) {
-      setPageError("No se pudo eliminar el seguimiento.");
-      return;
+    try {
+      const res = await fetch(
+        `/api/clients/${client.id}/followups/${followUpId}`,
+        { method: "DELETE" }
+      );
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setPageError(data.error || "No se pudo eliminar el seguimiento.");
+        return;
+      }
+      await reloadClient();
+    } catch {
+      setPageError("Error de conexión al eliminar el seguimiento.");
+    } finally {
+      setBusyFollowUpId(null);
     }
-    await reloadClient();
   }
 
   async function handleAddDocument(e: React.FormEvent) {
     e.preventDefault();
-    if (!docName.trim()) return;
+    const trimmedName = docName.trim();
+    if (!trimmedName) {
+      setPageError("Indica el nombre del documento o enlace.");
+      return;
+    }
     setDocSaving(true);
     setPageError(null);
 
@@ -418,7 +451,7 @@ export function ClientDossier({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          name: docName.trim(),
+          name: trimmedName,
           url: docUrl.trim() || null,
           note: docNote.trim() || null,
         }),
@@ -440,15 +473,23 @@ export function ClientDossier({
   }
 
   async function handleDeleteDocument(docId: string) {
+    setBusyDocId(docId);
     setPageError(null);
-    const res = await fetch(`/api/clients/${client.id}/documents/${docId}`, {
-      method: "DELETE",
-    });
-    if (!res.ok) {
-      setPageError("No se pudo eliminar el documento.");
-      return;
+    try {
+      const res = await fetch(`/api/clients/${client.id}/documents/${docId}`, {
+        method: "DELETE",
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setPageError(data.error || "No se pudo eliminar el documento.");
+        return;
+      }
+      await reloadClient();
+    } catch {
+      setPageError("Error de conexión al eliminar el documento.");
+    } finally {
+      setBusyDocId(null);
     }
-    await reloadClient();
   }
 
   async function handleDeleteClient() {
@@ -735,6 +776,7 @@ export function ClientDossier({
                             <input
                               type="checkbox"
                               checked={f.done}
+                              disabled={busyFollowUpId === f.id}
                               aria-label={`Marcar seguimiento "${f.note}" como hecho`}
                               onChange={(e) =>
                                 handleToggleFollowUp(f.id, e.target.checked)
@@ -769,9 +811,10 @@ export function ClientDossier({
                             <button
                               type="button"
                               className="btn-link-muted"
+                              disabled={busyFollowUpId === f.id}
                               onClick={() => handleDeleteFollowUp(f.id)}
                             >
-                              Quitar
+                              {busyFollowUpId === f.id ? "Quitando..." : "Quitar"}
                             </button>
                           </div>
                         </div>
@@ -1108,9 +1151,10 @@ export function ClientDossier({
                         <button
                           type="button"
                           className="btn-link-muted"
+                          disabled={busyDocId === doc.id}
                           onClick={() => handleDeleteDocument(doc.id)}
                         >
-                          Quitar
+                          {busyDocId === doc.id ? "Quitando..." : "Quitar"}
                         </button>
                       </div>
                       {doc.note && <p className="list-item-note">{doc.note}</p>}

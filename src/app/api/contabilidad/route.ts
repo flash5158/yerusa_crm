@@ -100,7 +100,17 @@ export async function GET(request: NextRequest) {
     ];
   }
 
-  const [total, rowsRaw] = await Promise.all([
+  const hasWhereFilters = Object.keys(where).length > 0;
+
+  const summarySelect = {
+    type: true,
+    date: true,
+    amount: true,
+    currency: true,
+    category: true,
+  } as const;
+
+  const [total, rowsRaw, summaryRowsRaw, allRowsRaw] = await Promise.all([
     prisma.moneyMovement.count({ where }),
     prisma.moneyMovement.findMany({
       where,
@@ -111,15 +121,48 @@ export async function GET(request: NextRequest) {
         createdBy: { select: { id: true, name: true } },
       },
     }),
+    // Resumen calculado sobre TODO el universo filtrado (sin take/skip)
+    prisma.moneyMovement.findMany({
+      where,
+      select: summarySelect,
+    }),
+    hasWhereFilters
+      ? prisma.moneyMovement.findMany({
+          select: summarySelect,
+        })
+      : Promise.resolve(null),
   ]);
 
+  const toSummaryRows = (
+    rows: Array<{
+      type: string;
+      date: Date;
+      amount: number;
+      currency: string;
+      category: string | null;
+    }>
+  ) =>
+    rows.map((r) => ({
+      type: (r.type === "INGRESO" ? "INGRESO" : "GASTO") as MovementType,
+      date: r.date,
+      amount: r.amount,
+      currency: (r.currency === "USD" ? "USD" : "DOP") as MovementCurrency,
+      category: r.category,
+    }));
+
   const movements = rowsRaw.map(serializeMovement);
-  const summary = computeAccountingSummary(movements);
+  const summary = computeAccountingSummary(toSummaryRows(summaryRowsRaw));
+  const globalSummary = allRowsRaw
+    ? computeAccountingSummary(toSummaryRows(allRowsRaw))
+    : summary;
+  const totalAll = allRowsRaw ? allRowsRaw.length : total;
 
   return NextResponse.json({
     movements,
     summary,
+    globalSummary,
     total,
+    totalAll,
     page,
     limit,
   });

@@ -834,10 +834,12 @@ export async function getDashboardSummary(
         client: { select: { id: true, name: true } },
       },
     }),
-    prisma.ncfSequence.findMany({
-      where: { active: true },
-      orderBy: { ncfType: "asc" },
-    }),
+    isAdmin
+      ? prisma.ncfSequence.findMany({
+          where: { active: true },
+          orderBy: { ncfType: "asc" },
+        })
+      : Promise.resolve([]),
     isAdmin
       ? prisma.user.findMany({
           orderBy: { name: "asc" },
@@ -900,35 +902,37 @@ export async function getDashboardSummary(
 
   const personal = buildScopeMetrics(personalData, now);
 
-  const sequenceAlerts: SequenceAlertRow[] = sequences
-    .map((seq) => {
-      const totalRange = Math.max(1, seq.rangeEnd - seq.rangeStart + 1);
-      const remaining = Math.max(0, seq.rangeEnd - seq.nextNumber + 1);
-      const percentRemaining = Math.round((remaining / totalRange) * 100);
-      const isExpired = seq.expiresAt
-        ? seq.expiresAt.getTime() < now.getTime()
-        : false;
-      const isLow = percentRemaining <= 10 || remaining <= 5;
-      return {
-        id: seq.id,
-        ncfType: seq.ncfType,
-        description: seq.description,
-        remaining,
-        totalRange,
-        percentRemaining,
-        expiresAt: seq.expiresAt ? seq.expiresAt.toISOString() : null,
-        isExpired,
-        isLow,
-      };
-    })
-    .filter((s) => s.isLow || s.isExpired);
+  const sequenceAlerts: SequenceAlertRow[] = isAdmin
+    ? sequences
+        .map((seq) => {
+          const totalRange = Math.max(1, seq.rangeEnd - seq.rangeStart + 1);
+          const remaining = Math.max(0, seq.rangeEnd - seq.nextNumber + 1);
+          const percentRemaining = Math.round((remaining / totalRange) * 100);
+          const isExpired = seq.expiresAt
+            ? seq.expiresAt.getTime() < now.getTime()
+            : false;
+          const isLow = percentRemaining <= 10 || remaining <= 5;
+          return {
+            id: seq.id,
+            ncfType: seq.ncfType,
+            description: seq.description,
+            remaining,
+            totalRange,
+            percentRemaining,
+            expiresAt: seq.expiresAt ? seq.expiresAt.toISOString() : null,
+            isExpired,
+            isLow,
+          };
+        })
+        .filter((s) => s.isLow || s.isExpired)
+    : [];
 
   if (!isAdmin) {
     return {
       role: "VENDEDOR",
       personal,
       team: null,
-      sequenceAlerts,
+      sequenceAlerts: [],
     };
   }
 

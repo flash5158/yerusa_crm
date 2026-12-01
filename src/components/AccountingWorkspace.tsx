@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { formatCurrency } from "@/lib/constants";
 import {
@@ -8,9 +8,9 @@ import {
   INCOME_CATEGORIES,
   MOVEMENT_TYPE_LABELS,
   PAYMENT_METHODS,
-  computeAccountingSummary,
   formatMonthLabelES,
   formatMovementDateDO,
+  type AccountingSummary,
   type MoneyMovementRow,
   type MovementCurrency,
   type MovementType,
@@ -18,6 +18,9 @@ import {
 
 interface AccountingWorkspaceProps {
   initialMovements: MoneyMovementRow[];
+  initialTotal: number;
+  initialSummary: AccountingSummary;
+  initialLimit?: number;
 }
 
 function getTodayDateString(): string {
@@ -30,10 +33,22 @@ function getTodayDateString(): string {
 
 export function AccountingWorkspace({
   initialMovements,
+  initialTotal,
+  initialSummary,
+  initialLimit = 50,
 }: AccountingWorkspaceProps) {
   const router = useRouter();
   const [movements, setMovements] =
     useState<MoneyMovementRow[]>(initialMovements);
+  const [total, setTotal] = useState<number>(initialTotal);
+  const [totalAll, setTotalAll] = useState<number>(initialTotal);
+  const [page, setPage] = useState<number>(1);
+  const limit = initialLimit;
+  const [filteredSummary, setFilteredSummary] =
+    useState<AccountingSummary>(initialSummary);
+  const [globalSummary, setGlobalSummary] =
+    useState<AccountingSummary>(initialSummary);
+  const [loadingPage, setLoadingPage] = useState<boolean>(false);
 
   // Filtros
   const [typeFilter, setTypeFilter] = useState<"ALL" | MovementType>("ALL");
@@ -43,6 +58,8 @@ export function AccountingWorkspace({
   const [categoryFilter, setCategoryFilter] = useState<string>("ALL");
   const [monthFilter, setMonthFilter] = useState<string>("ALL");
   const [search, setSearch] = useState<string>("");
+  const searchMountedRef = useRef(false);
+  const requestSeqRef = useRef(0);
 
   // Alcance del desglose (resumen por mes y por categoría)
   const [summaryScope, setSummaryScope] = useState<"FILTERED" | "ALL">(
@@ -80,67 +97,31 @@ export function AccountingWorkspace({
     const set = new Set<string>();
     const currentMonth = getTodayDateString().slice(0, 7);
     set.add(currentMonth);
-    for (const m of movements) {
-      if (/^\d{4}-\d{2}/.test(m.date)) {
-        set.add(m.date.slice(0, 7));
+    for (const row of globalSummary.byMonth) {
+      if (/^\d{4}-\d{2}/.test(row.month)) {
+        set.add(row.month.slice(0, 7));
       }
     }
     return Array.from(set).sort((a, b) => b.localeCompare(a));
-  }, [movements]);
+  }, [globalSummary]);
 
   const availableCategories = useMemo(() => {
     const set = new Set<string>([
       ...INCOME_CATEGORIES,
       ...EXPENSE_CATEGORIES,
     ]);
-    for (const m of movements) {
-      if (m.category?.trim()) {
-        set.add(m.category.trim());
+    for (const row of globalSummary.byCategory) {
+      if (row.category && row.category !== "Sin categoría") {
+        set.add(row.category);
       }
     }
     return Array.from(set).sort((a, b) => a.localeCompare(b, "es"));
-  }, [movements]);
+  }, [globalSummary]);
 
   const hasUncategorized = useMemo(
-    () => movements.some((m) => !m.category?.trim()),
-    [movements]
+    () => globalSummary.byCategory.some((c) => c.category === "Sin categoría"),
+    [globalSummary]
   );
-
-  const filteredMovements = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return movements.filter((m) => {
-      if (typeFilter !== "ALL" && m.type !== typeFilter) return false;
-      if (currencyFilter !== "ALL" && m.currency !== currencyFilter) return false;
-      if (monthFilter !== "ALL" && !m.date.startsWith(monthFilter)) {
-        return false;
-      }
-      if (categoryFilter === "__NONE__") {
-        if (m.category?.trim()) return false;
-      } else if (categoryFilter !== "ALL") {
-        if ((m.category?.trim() ?? "") !== categoryFilter) return false;
-      }
-      if (!q) return true;
-      const hay = [
-        m.category ?? "",
-        m.description ?? "",
-        m.party ?? "",
-        m.paymentMethod ?? "",
-        m.reference ?? "",
-        m.currency,
-        MOVEMENT_TYPE_LABELS[m.type],
-      ]
-        .join(" ")
-        .toLowerCase();
-      return hay.includes(q);
-    });
-  }, [
-    movements,
-    typeFilter,
-    currencyFilter,
-    monthFilter,
-    categoryFilter,
-    search,
-  ]);
 
   const hasActiveFilters =
     typeFilter !== "ALL" ||
@@ -149,31 +130,109 @@ export function AccountingWorkspace({
     monthFilter !== "ALL" ||
     search.trim().length > 0;
 
-  const filteredSummary = useMemo(
-    () => computeAccountingSummary(filteredMovements),
-    [filteredMovements]
-  );
-
-  const globalSummary = useMemo(
-    () => computeAccountingSummary(movements),
-    [movements]
-  );
-
   const breakdownSummary =
     summaryScope === "ALL" ? globalSummary : filteredSummary;
+
+  const totalPages = Math.max(1, Math.ceil(total / limit));
+  const rangeStart = total === 0 ? 0 : (page - 1) * limit + 1;
+  const rangeEnd = total === 0 ? 0 : Math.min(total, (page - 1) * limit + movements.length);
 
   const suggestedCategories = useMemo(
     () => (formType === "INGRESO" ? INCOME_CATEGORIES : EXPENSE_CATEGORIES),
     [formType]
   );
 
-  async function reloadMovements() {
-    const res = await fetch("/api/contabilidad", { cache: "no-store" });
-    if (!res.ok) return;
-    const data = await res.json();
-    if (Array.isArray(data.movements)) {
-      setMovements(data.movements);
+  async function fetchMovements(
+    targetPage: number,
+    overrides?: {
+      type?: "ALL" | MovementType;
+      currency?: "ALL" | MovementCurrency;
+      category?: string;
+      month?: string;
+      q?: string;
     }
+  ) {
+    const reqId = ++requestSeqRef.current;
+    const nextType = overrides?.type ?? typeFilter;
+    const nextCurrency = overrides?.currency ?? currencyFilter;
+    const nextCategory = overrides?.category ?? categoryFilter;
+    const nextMonth = overrides?.month ?? monthFilter;
+    const nextQ = (overrides?.q ?? search).trim();
+
+    const params = new URLSearchParams();
+    params.set("page", String(targetPage));
+    params.set("limit", String(limit));
+    if (nextType !== "ALL") params.set("type", nextType);
+    if (nextCurrency !== "ALL") params.set("currency", nextCurrency);
+    if (nextCategory !== "ALL") params.set("category", nextCategory);
+    if (nextMonth !== "ALL") params.set("month", nextMonth);
+    if (nextQ) params.set("q", nextQ);
+
+    setLoadingPage(true);
+    try {
+      const res = await fetch(`/api/contabilidad?${params.toString()}`, {
+        cache: "no-store",
+      });
+      if (!res.ok) {
+        if (reqId === requestSeqRef.current) {
+          setPageError("No se pudieron cargar los movimientos contables.");
+        }
+        return;
+      }
+      const data = await res.json();
+      if (reqId !== requestSeqRef.current) return;
+
+      const nextMovements = Array.isArray(data.movements)
+        ? (data.movements as MoneyMovementRow[])
+        : [];
+      const nextTotal =
+        typeof data.total === "number" ? data.total : nextMovements.length;
+
+      // Si al eliminar el último registro de una página posterior queda vacía, retroceder una página.
+      if (nextMovements.length === 0 && targetPage > 1 && nextTotal > 0) {
+        const lastValidPage = Math.max(1, Math.ceil(nextTotal / limit));
+        await fetchMovements(lastValidPage, overrides);
+        return;
+      }
+
+      setMovements(nextMovements);
+      setTotal(nextTotal);
+      setTotalAll(
+        typeof data.totalAll === "number" ? data.totalAll : nextTotal
+      );
+      setPage(typeof data.page === "number" ? data.page : targetPage);
+      if (data.summary) {
+        setFilteredSummary(data.summary as AccountingSummary);
+      }
+      if (data.globalSummary) {
+        setGlobalSummary(data.globalSummary as AccountingSummary);
+      }
+      setPageError(null);
+    } catch {
+      if (reqId === requestSeqRef.current) {
+        setPageError("Error de conexión al cargar los movimientos.");
+      }
+    } finally {
+      if (reqId === requestSeqRef.current) {
+        setLoadingPage(false);
+      }
+    }
+  }
+
+  useEffect(() => {
+    if (!searchMountedRef.current) {
+      searchMountedRef.current = true;
+      return;
+    }
+    const timer = setTimeout(() => {
+      void fetchMovements(1, { q: search });
+    }, 250);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [search]);
+
+  async function reloadMovements() {
+    await fetchMovements(page);
     router.refresh();
   }
 
@@ -183,6 +242,13 @@ export function AccountingWorkspace({
     setCategoryFilter("ALL");
     setMonthFilter("ALL");
     setSearch("");
+    void fetchMovements(1, {
+      type: "ALL",
+      currency: "ALL",
+      category: "ALL",
+      month: "ALL",
+      q: "",
+    });
   }
 
   function openCreateModal(defaultType: MovementType = "GASTO") {
@@ -489,21 +555,30 @@ export function AccountingWorkspace({
               <button
                 type="button"
                 className={`segmented-btn ${typeFilter === "ALL" ? "active" : ""}`}
-                onClick={() => setTypeFilter("ALL")}
+                onClick={() => {
+                  setTypeFilter("ALL");
+                  void fetchMovements(1, { type: "ALL" });
+                }}
               >
                 Todos
               </button>
               <button
                 type="button"
                 className={`segmented-btn ${typeFilter === "INGRESO" ? "active" : ""}`}
-                onClick={() => setTypeFilter("INGRESO")}
+                onClick={() => {
+                  setTypeFilter("INGRESO");
+                  void fetchMovements(1, { type: "INGRESO" });
+                }}
               >
                 Ingresos
               </button>
               <button
                 type="button"
                 className={`segmented-btn ${typeFilter === "GASTO" ? "active" : ""}`}
-                onClick={() => setTypeFilter("GASTO")}
+                onClick={() => {
+                  setTypeFilter("GASTO");
+                  void fetchMovements(1, { type: "GASTO" });
+                }}
               >
                 Gastos
               </button>
@@ -518,9 +593,11 @@ export function AccountingWorkspace({
               id="acc-filter-currency"
               className="field-input field-input-compact"
               value={currencyFilter}
-              onChange={(e) =>
-                setCurrencyFilter(e.target.value as "ALL" | MovementCurrency)
-              }
+              onChange={(e) => {
+                const next = e.target.value as "ALL" | MovementCurrency;
+                setCurrencyFilter(next);
+                void fetchMovements(1, { currency: next });
+              }}
             >
               <option value="ALL">Todas (DOP y USD)</option>
               <option value="DOP">DOP</option>
@@ -536,7 +613,11 @@ export function AccountingWorkspace({
               id="acc-filter-category"
               className="field-input field-input-compact"
               value={categoryFilter}
-              onChange={(e) => setCategoryFilter(e.target.value)}
+              onChange={(e) => {
+                const next = e.target.value;
+                setCategoryFilter(next);
+                void fetchMovements(1, { category: next });
+              }}
             >
               <option value="ALL">Todas las categorías</option>
               {hasUncategorized && (
@@ -558,7 +639,11 @@ export function AccountingWorkspace({
               id="acc-filter-month"
               className="field-input field-input-compact"
               value={monthFilter}
-              onChange={(e) => setMonthFilter(e.target.value)}
+              onChange={(e) => {
+                const next = e.target.value;
+                setMonthFilter(next);
+                void fetchMovements(1, { month: next });
+              }}
             >
               <option value="ALL">Todos los meses</option>
               {availableMonths.map((m) => (
@@ -599,17 +684,19 @@ export function AccountingWorkspace({
       <section className="card" style={{ marginBottom: 22 }}>
         <div className="card-header">
           <h2 className="card-title">
-            Movimientos registrados ({filteredMovements.length})
+            Movimientos registrados ({total})
           </h2>
           <span style={{ fontSize: 12.5, color: "var(--ink-muted)" }}>
-            Mostrando {filteredMovements.length} de {movements.length} movimientos
+            {loadingPage
+              ? "Actualizando..."
+              : `Mostrando ${rangeStart}–${rangeEnd} de ${total} movimientos`}
           </span>
         </div>
 
-        {filteredMovements.length === 0 ? (
+        {movements.length === 0 ? (
           <div className="card-body" style={{ textAlign: "center", padding: "36px 20px" }}>
             <p style={{ margin: "0 0 12px", color: "var(--ink-muted)" }}>
-              {movements.length === 0
+              {totalAll === 0
                 ? "Todavía no hay movimientos contables registrados. Comienza registrando un ingreso o gasto de la empresa."
                 : "No hay movimientos que coincidan con los filtros seleccionados."}
             </p>
@@ -649,7 +736,7 @@ export function AccountingWorkspace({
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredMovements.map((m) => (
+                  {movements.map((m) => (
                     <tr key={m.id}>
                       <td className="tabular" style={{ whiteSpace: "nowrap" }}>
                         {formatMovementDateDO(m.date)}
@@ -764,7 +851,7 @@ export function AccountingWorkspace({
             </div>
 
             <div className="mobile-cards-only mobile-card-list">
-              {filteredMovements.map((m) => (
+              {movements.map((m) => (
                 <article key={m.id} className="mobile-data-card">
                   <div className="mobile-data-card-head">
                     <div>
@@ -844,6 +931,45 @@ export function AccountingWorkspace({
                   </div>
                 </article>
               ))}
+            </div>
+
+            <div
+              className="card-body"
+              style={{
+                borderTop: "1px solid var(--border-subtle)",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 12,
+                flexWrap: "wrap",
+                padding: "12px 18px",
+              }}
+            >
+              <span
+                className="tabular"
+                style={{ fontSize: 12.5, color: "var(--ink-muted)" }}
+              >
+                Página {page} de {totalPages} · {total}{" "}
+                {total === 1 ? "movimiento" : "movimientos"}
+              </span>
+              <div className="toolbar-actions" style={{ gap: 8 }}>
+                <button
+                  type="button"
+                  className="btn btn-outline btn-sm"
+                  disabled={page <= 1 || loadingPage}
+                  onClick={() => void fetchMovements(page - 1)}
+                >
+                  Anterior
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-outline btn-sm"
+                  disabled={page >= totalPages || loadingPage}
+                  onClick={() => void fetchMovements(page + 1)}
+                >
+                  Siguiente
+                </button>
+              </div>
             </div>
           </>
         )}

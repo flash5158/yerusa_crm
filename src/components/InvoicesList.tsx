@@ -147,9 +147,11 @@ export function InvoicesList({
         </div>
 
         <div className="toolbar-actions">
-          <Link href="/facturacion/secuencias" className="btn btn-outline">
-            Secuencias NCF
-          </Link>
+          {isAdmin && (
+            <Link href="/facturacion/secuencias" className="btn btn-outline">
+              Secuencias NCF
+            </Link>
+          )}
           <Link href="/facturacion/nueva" className="btn btn-primary">
             + Nueva factura
           </Link>
@@ -169,7 +171,7 @@ export function InvoicesList({
         </Link>
       </div>
 
-      {sequenceAlerts.length > 0 && (
+      {isAdmin && sequenceAlerts.length > 0 && (
         <div
           className="alert-banner"
           style={{

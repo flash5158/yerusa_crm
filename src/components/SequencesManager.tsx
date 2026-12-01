@@ -204,13 +204,23 @@ export function SequencesManager({
   }
 
   async function handleToggleActive(seq: SequenceRow) {
-    const res = await fetch(`/api/sequences/${seq.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ active: !seq.active }),
-    });
-    if (res.ok) {
+    setPageError(null);
+    try {
+      const res = await fetch(`/api/sequences/${seq.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ active: !seq.active }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setPageError(
+          data.error || "No se pudo actualizar el estado de la secuencia."
+        );
+        return;
+      }
       await reloadSequences();
+    } catch {
+      setPageError("Error de conexión al actualizar la secuencia.");
     }
   }
 

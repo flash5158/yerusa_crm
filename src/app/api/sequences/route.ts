@@ -95,12 +95,62 @@ export async function POST(request: NextRequest) {
     if (
       Number.isNaN(nextNumber) ||
       nextNumber < rangeStart ||
-      nextNumber > rangeEnd + 1
+      nextNumber > rangeEnd
     ) {
       return NextResponse.json(
         {
           error:
             "El siguiente número debe estar dentro del rango autorizado (desde–hasta).",
+        },
+        { status: 400 }
+      );
+    }
+
+    const overlappingSeq = await prisma.ncfSequence.findFirst({
+      where: {
+        ncfType,
+        rangeStart: { lte: rangeEnd },
+        rangeEnd: { gte: rangeStart },
+      },
+      select: {
+        description: true,
+        rangeStart: true,
+        rangeEnd: true,
+      },
+    });
+    if (overlappingSeq) {
+      return NextResponse.json(
+        {
+          error: `El rango se solapa con la secuencia existente ${overlappingSeq.description} (${overlappingSeq.rangeStart}–${overlappingSeq.rangeEnd}).`,
+        },
+        { status: 400 }
+      );
+    }
+
+    const startNcf = formatNcf(ncfType, rangeStart);
+    const endNcf = formatNcf(ncfType, rangeEnd);
+    const [conflictingInvoice, conflictingCreditNote] = await Promise.all([
+      prisma.invoice.findFirst({
+        where: {
+          ncfType,
+          ncf: { gte: startNcf, lte: endNcf },
+        },
+        select: { ncf: true },
+      }),
+      prisma.creditNote.findFirst({
+        where: {
+          ncfType,
+          ncf: { gte: startNcf, lte: endNcf },
+        },
+        select: { ncf: true },
+      }),
+    ]);
+    const conflictingNcf =
+      conflictingInvoice?.ncf ?? conflictingCreditNote?.ncf;
+    if (conflictingNcf) {
+      return NextResponse.json(
+        {
+          error: `El rango se solapa con el comprobante ya emitido ${conflictingNcf}.`,
         },
         { status: 400 }
       );

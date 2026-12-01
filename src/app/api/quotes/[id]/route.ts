@@ -75,6 +75,10 @@ export async function PATCH(
   try {
     const body = await request.json();
 
+    const hasActiveInvoice = existing.invoices.some(
+      (inv) => inv.status !== "ANULADA"
+    );
+
     let nextStatus = existing.status;
     if (body.status !== undefined) {
       if (
@@ -87,6 +91,15 @@ export async function PATCH(
         );
       }
       nextStatus = body.status.trim();
+      if (nextStatus !== existing.status && hasActiveInvoice) {
+        return NextResponse.json(
+          {
+            error:
+              "No se puede cambiar el estado porque esta cotización ya fue convertida en una factura activa.",
+          },
+          { status: 409 }
+        );
+      }
     }
 
     let validUntil = existing.validUntil;
@@ -133,9 +146,6 @@ export async function PATCH(
       body.exchangeRate !== undefined;
 
     if (hasStructuralUpdate) {
-      const hasActiveInvoice = existing.invoices.some(
-        (inv) => inv.status !== "ANULADA"
-      );
       if (hasActiveInvoice) {
         return NextResponse.json(
           {

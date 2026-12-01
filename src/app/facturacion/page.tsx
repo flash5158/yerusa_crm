@@ -40,10 +40,12 @@ export default async function InvoicesPage() {
           select: { id: true, name: true },
         })
       : Promise.resolve([]),
-    prisma.ncfSequence.findMany({
-      where: { active: true },
-      orderBy: { ncfType: "asc" },
-    }),
+    user.role === "ADMIN"
+      ? prisma.ncfSequence.findMany({
+          where: { active: true },
+          orderBy: { ncfType: "asc" },
+        })
+      : Promise.resolve([]),
   ]);
 
   const initialInvoices: InvoiceListRow[] = invoicesRaw.map((inv) => ({
@@ -72,28 +74,33 @@ export default async function InvoicesPage() {
   }));
 
   const now = new Date();
-  const sequenceAlerts: SequenceAlertSummary[] = sequences
-    .map((seq) => {
-      const health = computeSequenceHealth(seq, now);
-      return {
-        id: seq.id,
-        ncfType: seq.ncfType,
-        remaining: health.remaining,
-        totalRange: health.totalRange,
-        isExpired: health.isExpired,
-        isExhausted: health.isExhausted,
-        isLow: health.isLow,
-      };
-    })
-    .filter((s) => s.isLow || s.isExpired || s.isExhausted)
-    .map(({ id, ncfType, remaining, totalRange, isExpired, isExhausted }) => ({
-      id,
-      ncfType,
-      remaining,
-      totalRange,
-      isExpired,
-      isExhausted,
-    }));
+  const isAdmin = user.role === "ADMIN";
+  const sequenceAlerts: SequenceAlertSummary[] = isAdmin
+    ? sequences
+        .map((seq) => {
+          const health = computeSequenceHealth(seq, now);
+          return {
+            id: seq.id,
+            ncfType: seq.ncfType,
+            remaining: health.remaining,
+            totalRange: health.totalRange,
+            isExpired: health.isExpired,
+            isExhausted: health.isExhausted,
+            isLow: health.isLow,
+          };
+        })
+        .filter((s) => s.isLow || s.isExpired || s.isExhausted)
+        .map(
+          ({ id, ncfType, remaining, totalRange, isExpired, isExhausted }) => ({
+            id,
+            ncfType,
+            remaining,
+            totalRange,
+            isExpired,
+            isExhausted,
+          })
+        )
+    : [];
 
   return (
     <AppShell user={user}>
@@ -101,7 +108,7 @@ export default async function InvoicesPage() {
         initialInvoices={initialInvoices}
         vendors={vendors}
         sequenceAlerts={sequenceAlerts}
-        isAdmin={user.role === "ADMIN"}
+        isAdmin={isAdmin}
       />
     </AppShell>
   );

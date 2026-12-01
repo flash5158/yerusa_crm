@@ -205,10 +205,6 @@ export async function PATCH(
 
       return NextResponse.json({
         invoice: updated,
-        dgiiNote:
-          existing.isElectronic && existing.status === "SIMULADO_ENVIADO"
-            ? "Nota normativa DGII: en producción, un e-CF ya enviado a la DGII se corrige o anula emitiendo una Nota de Crédito Electrónica (E34)."
-            : null,
       });
     }
 

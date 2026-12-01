@@ -11,7 +11,7 @@ export async function GET(request: NextRequest) {
   const actorParam = (searchParams.get("actorId") ?? "").trim();
   const entityTypeParam = (searchParams.get("entityType") ?? "").trim().toUpperCase();
   const actionParam = (searchParams.get("action") ?? "").trim().toUpperCase();
-  const q = (searchParams.get("q") ?? "").trim().toLowerCase();
+  const q = (searchParams.get("q") ?? "").trim();
   const limitRaw = Number.parseInt(searchParams.get("limit") ?? "120", 10);
   const limit = Number.isNaN(limitRaw)
     ? 120
@@ -31,6 +31,19 @@ export async function GET(request: NextRequest) {
   if (actionParam) {
     where.action = actionParam;
   }
+  if (q) {
+    where.AND = [
+      {
+        OR: [
+          { detail: { contains: q, mode: "insensitive" } },
+          { action: { contains: q, mode: "insensitive" } },
+          { entityType: { contains: q, mode: "insensitive" } },
+          { actor: { name: { contains: q, mode: "insensitive" } } },
+          { client: { name: { contains: q, mode: "insensitive" } } },
+        ],
+      },
+    ];
+  }
 
   const logs = await prisma.activityLog.findMany({
     where,
@@ -42,19 +55,5 @@ export async function GET(request: NextRequest) {
     },
   });
 
-  const filtered = q
-    ? logs.filter((item) => {
-        const hay = [
-          item.detail,
-          item.actor.name,
-          item.client?.name ?? "",
-          item.action,
-        ]
-          .join(" ")
-          .toLowerCase();
-        return hay.includes(q);
-      })
-    : logs;
-
-  return NextResponse.json({ activities: filtered });
+  return NextResponse.json({ activities: logs });
 }

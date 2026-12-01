@@ -7,7 +7,7 @@ import {
   type ReportInvoiceRow,
   type ReportQuoteRow,
 } from "@/components/ReportsView";
-import { convertQuoteLinesForInvoice } from "@/lib/quotes";
+import { round2 } from "@/lib/constants";
 import { computeFinancialProjection } from "@/lib/dashboard";
 
 export const dynamic = "force-dynamic";
@@ -27,11 +27,6 @@ export default async function ReportsPage() {
       where: { client: scope },
       orderBy: [{ issueDate: "desc" }, { quoteNumber: "desc" }],
       include: {
-        items: { orderBy: { lineOrder: "asc" } },
-        travelers: {
-          orderBy: { order: "asc" },
-          select: { category: true },
-        },
         client: {
           select: {
             name: true,
@@ -75,19 +70,10 @@ export default async function ReportsPage() {
   }));
 
   const quotes: ReportQuoteRow[] = quotesRaw.map((q) => {
-    let dopEquivalent = q.total;
-    if (q.currency === "USD" && q.exchangeRate && q.exchangeRate > 0) {
-      try {
-        dopEquivalent = convertQuoteLinesForInvoice({
-          items: q.items,
-          travelers: q.travelers,
-          currency: q.currency,
-          exchangeRate: q.exchangeRate,
-        }).total;
-      } catch {
-        dopEquivalent = q.total * q.exchangeRate;
-      }
-    }
+    const dopEquivalent =
+      q.currency === "USD" && q.exchangeRate && q.exchangeRate > 0
+        ? round2(q.total * q.exchangeRate)
+        : q.total;
     return {
       id: q.id,
       quoteNumber: q.quoteNumber,

@@ -10,35 +10,6 @@ import {
   computeDaysSinceInvoice,
 } from "@/lib/invoices";
 
-export async function GET(
-  _request: NextRequest,
-  { params }: { params: { id: string } }
-) {
-  const { user, error } = await requireApiAuth();
-  if (error) return error;
-
-  const { invoice, error: accessError } = await findAuthorizedInvoice(
-    params.id,
-    user
-  );
-  if (accessError || !invoice) return accessError!;
-
-  const daysSinceInvoice = computeDaysSinceInvoice(invoice.issueDate);
-  const within30Days = daysSinceInvoice <= CREDIT_NOTE_ITBIS_DAYS_LIMIT;
-  const creditedTotal = round2(
-    invoice.creditNotes.reduce((sum, cn) => sum + cn.totalAmount, 0)
-  );
-  const remainingTotal = Math.max(0, round2(invoice.total - creditedTotal));
-
-  return NextResponse.json({
-    creditNotes: invoice.creditNotes,
-    daysSinceInvoice,
-    within30Days,
-    creditedTotal,
-    remainingTotal,
-  });
-}
-
 export async function POST(
   request: NextRequest,
   { params }: { params: { id: string } }
@@ -224,6 +195,7 @@ export async function POST(
           id: true,
           status: true,
           total: true,
+          itbisAmount: true,
           notes: true,
           creditNotes: { select: { totalAmount: true } },
         },
@@ -243,9 +215,16 @@ export async function POST(
         freshInvoice.creditNotes.reduce((sum, cn) => sum + cn.totalAmount, 0)
       );
 
-      if (alreadyCredited + totalAmount > freshInvoice.total + 0.01) {
+      // Pasados 30 días, solo se restituye el precio sin ITBIS: el tope acumulado es la base sin ITBIS.
+      const maxCreditable = within30Days
+        ? freshInvoice.total
+        : round2(freshInvoice.total - freshInvoice.itbisAmount);
+
+      if (alreadyCredited + totalAmount > maxCreditable + 0.01) {
         throw new Error(
-          "EXCEEDS_TOTAL:La suma de las notas de crédito superaría el monto total de la factura original."
+          within30Days
+            ? "EXCEEDS_TOTAL:La suma de las notas de crédito superaría el monto total de la factura original."
+            : "EXCEEDS_TOTAL:Pasados 30 días, la suma de las notas de crédito no puede superar la base sin ITBIS de la factura original."
         );
       }
 

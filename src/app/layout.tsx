@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Inter, Newsreader } from "next/font/google";
 import { BRAND_LOGO } from "@/lib/brand";
 import "./globals.css";
@@ -25,6 +25,12 @@ export const metadata: Metadata = {
     icon: BRAND_LOGO,
     shortcut: BRAND_LOGO,
   },
+};
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
 };
 
 export default function RootLayout({

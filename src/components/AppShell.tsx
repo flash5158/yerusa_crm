@@ -240,7 +240,15 @@ export function AppShell({ user, children }: AppShellProps) {
 
   const navFiscal: Array<{ href: string; label: string; icon: NavIconName }> = [
     { href: "/facturacion", label: "Facturas y e-CF", icon: "invoices" },
-    { href: "/facturacion/secuencias", label: "Secuencias NCF", icon: "sequences" },
+    ...(user.role === "ADMIN"
+      ? [
+          {
+            href: "/facturacion/secuencias",
+            label: "Secuencias NCF",
+            icon: "sequences" as NavIconName,
+          },
+        ]
+      : []),
     { href: "/configuracion", label: "Estado DGII en vivo", icon: "dgii" },
   ];
 
@@ -343,14 +351,6 @@ export function AppShell({ user, children }: AppShellProps) {
                       <NavIcon name={item.icon} />
                       <span>{item.label}</span>
                     </span>
-                    {item.href === "/mensajes" && unreadMessages > 0 && (
-                      <span
-                        className="nav-unread-badge tabular"
-                        data-testid="sidebar-unread-badge"
-                      >
-                        {unreadMessages}
-                      </span>
-                    )}
                   </Link>
                 );
               })}
