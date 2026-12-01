@@ -6,15 +6,6 @@ import { SESSION_COOKIE_NAME, verifySessionToken } from "./session";
 
 export type ChatMessageType = "TEXTO" | "FOTO" | "COTIZACION";
 
-export const MAX_CHAT_PHOTO_BYTES = 5 * 1024 * 1024; // 5 MB
-
-export const ALLOWED_CHAT_IMAGE_MIMES = new Set([
-  "image/jpeg",
-  "image/png",
-  "image/webp",
-  "image/gif",
-]);
-
 export interface ChatQuoteCard {
   id: string;
   quoteNumber: string;
@@ -65,105 +56,6 @@ export interface ChatMessageItem {
 export function normalizeChatMessageType(raw: string | null | undefined): ChatMessageType {
   if (raw === "FOTO" || raw === "COTIZACION") return raw;
   return "TEXTO";
-}
-
-function hasValidImageMagicBytes(buf: Buffer, mime: string): boolean {
-  if (buf.length < 12) return false;
-  if (mime === "image/jpeg") {
-    return buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
-  }
-  if (mime === "image/png") {
-    return (
-      buf[0] === 0x89 &&
-      buf[1] === 0x50 &&
-      buf[2] === 0x4e &&
-      buf[3] === 0x47
-    );
-  }
-  if (mime === "image/gif") {
-    const header = buf.subarray(0, 6).toString("ascii");
-    return header === "GIF87a" || header === "GIF89a";
-  }
-  if (mime === "image/webp") {
-    return (
-      buf.subarray(0, 4).toString("ascii") === "RIFF" &&
-      buf.subarray(8, 12).toString("ascii") === "WEBP"
-    );
-  }
-  return false;
-}
-
-export function validateAndEncodeChatPhoto(
-  buf: Buffer,
-  rawMime: string,
-  rawName?: string | null
-):
-  | {
-      ok: true;
-      imageData: string;
-      imageName: string;
-      imageSize: number;
-    }
-  | { ok: false; error: string } {
-  const mime = rawMime === "image/jpg" ? "image/jpeg" : rawMime.toLowerCase();
-  if (!ALLOWED_CHAT_IMAGE_MIMES.has(mime)) {
-    return {
-      ok: false,
-      error: "Formato de imagen no válido. Usa JPG, PNG, WebP o GIF.",
-    };
-  }
-  if (buf.length === 0) {
-    return { ok: false, error: "La imagen está vacía." };
-  }
-  if (buf.length > MAX_CHAT_PHOTO_BYTES) {
-    return {
-      ok: false,
-      error: "La foto supera el límite máximo de 5 MB.",
-    };
-  }
-  if (!hasValidImageMagicBytes(buf, mime)) {
-    return {
-      ok: false,
-      error: "El archivo no corresponde a una imagen válida.",
-    };
-  }
-  const safeName = (rawName ?? "foto.jpg")
-    .trim()
-    .replace(/[^\w.\- ()áéíóúÁÉÍÓÚñÑ]/g, "_")
-    .slice(0, 120) || "foto.jpg";
-
-  return {
-    ok: true,
-    imageData: `data:${mime};base64,${buf.toString("base64")}`,
-    imageName: safeName,
-    imageSize: buf.length,
-  };
-}
-
-export function validateChatPhotoDataUrl(
-  dataUrl: string,
-  rawName?: string | null
-) {
-  const match = /^data:(image\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=\s]+)$/.exec(
-    dataUrl.trim()
-  );
-  if (!match) {
-    return {
-      ok: false as const,
-      error: "La imagen adjunta no tiene un formato válido.",
-    };
-  }
-  const mime = match[1].toLowerCase();
-  const base64Clean = match[2].replace(/\s+/g, "");
-  const approxBytes = Math.floor((base64Clean.length * 3) / 4);
-  if (approxBytes > MAX_CHAT_PHOTO_BYTES + 16) {
-    return {
-      ok: false as const,
-      error: "La foto supera el límite máximo de 5 MB.",
-    };
-  }
-  const buf = Buffer.from(base64Clean, "base64");
-  return validateAndEncodeChatPhoto(buf, mime, rawName);
 }
 
 export interface RawChatMessageRow {
@@ -239,10 +131,17 @@ export async function requireChatApiAuth(): Promise<
 
   const dbUser = await prisma.user.findUnique({
     where: { id: payload.userId },
-    select: { id: true, email: true, name: true, role: true, active: true },
+    select: {
+      id: true,
+      email: true,
+      name: true,
+      role: true,
+      active: true,
+      tokenVersion: true,
+    },
   });
 
-  if (!dbUser) {
+  if (!dbUser || payload.ver !== dbUser.tokenVersion) {
     return {
       user: null,
       error: NextResponse.json({ error: "No autorizado" }, { status: 401 }),

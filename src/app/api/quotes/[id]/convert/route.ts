@@ -1,9 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
-import { prisma } from "@/lib/db";
+import {
+  consumeNextNcfSequence,
+  generateNextInvoiceNumber,
+  runSerializableTransaction,
+} from "@/lib/db";
 import { requireApiAuth } from "@/lib/auth";
 import { findAuthorizedQuote } from "@/lib/access";
 import { recordActivity } from "@/lib/activity";
-import { COMPANY_INFO, formatCurrency, formatDOP, formatNcf } from "@/lib/constants";
+import { COMPANY_INFO, formatCurrency, formatDOP } from "@/lib/constants";
 import {
   buildSimulatedEcfXml,
   convertQuoteLinesForInvoice,
@@ -31,16 +35,6 @@ export async function POST(
           "Solo se pueden convertir a factura las cotizaciones en estado Aceptada.",
       },
       { status: 400 }
-    );
-  }
-
-  const activeInvoice = quote.invoices.find((inv) => inv.status !== "ANULADA");
-  if (activeInvoice) {
-    return NextResponse.json(
-      {
-        error: `Esta cotización ya fue convertida en la factura ${activeInvoice.invoiceNumber} (${activeInvoice.ncf}).`,
-      },
-      { status: 409 }
     );
   }
 
@@ -98,49 +92,44 @@ export async function POST(
 
     const now = new Date();
 
-    const invoice = await prisma.$transaction(async (tx) => {
-      const sequences = await tx.ncfSequence.findMany({
-        where: { ncfType, active: true },
-        orderBy: { createdAt: "asc" },
+    const invoice = await runSerializableTransaction(async (tx) => {
+      const freshQuote = await tx.quote.findUnique({
+        where: { id: quote.id },
+        select: {
+          status: true,
+          invoices: {
+            select: { id: true, invoiceNumber: true, ncf: true, status: true },
+          },
+        },
       });
 
-      const availableSeq = sequences.find(
-        (seq) =>
-          seq.nextNumber <= seq.rangeEnd &&
-          (seq.expiresAt === null || seq.expiresAt.getTime() >= now.getTime())
-      );
-
-      if (!availableSeq) {
+      if (!freshQuote || freshQuote.status !== "ACEPTADA") {
         throw new Error(
-          `NO_SEQUENCE:No hay secuencia activa y vigente disponible para comprobantes ${ncfType}. Revise Secuencias NCF.`
+          "BAD_STATUS:Solo se pueden convertir a factura las cotizaciones en estado Aceptada."
         );
       }
 
-      const assignedNumber = availableSeq.nextNumber;
-      const ncf = formatNcf(ncfType, assignedNumber);
-
-      await tx.ncfSequence.update({
-        where: { id: availableSeq.id },
-        data: { nextNumber: assignedNumber + 1 },
-      });
-
-      const year = now.getFullYear();
-      const invPrefix = `FAC-${year}-`;
-      const existingInvoices = await tx.invoice.findMany({
-        where: { invoiceNumber: { startsWith: invPrefix } },
-        select: { invoiceNumber: true },
-      });
-      let maxInv = 0;
-      for (const row of existingInvoices) {
-        const parsed = Number.parseInt(
-          row.invoiceNumber.slice(invPrefix.length),
-          10
+      const activeInvoice = freshQuote.invoices.find(
+        (inv) => inv.status !== "ANULADA"
+      );
+      if (activeInvoice) {
+        throw new Error(
+          `ALREADY_CONVERTED:Esta cotización ya fue convertida en la factura ${activeInvoice.invoiceNumber} (${activeInvoice.ncf}).`
         );
-        if (!Number.isNaN(parsed) && parsed > maxInv) {
-          maxInv = parsed;
-        }
       }
-      const invoiceNumber = `${invPrefix}${String(maxInv + 1).padStart(4, "0")}`;
+
+      const { sequence: availableSeq, ncf } = await consumeNextNcfSequence(tx, {
+        ncfType,
+        now,
+        checkExpiry: true,
+        noCandidateError: `No hay secuencia activa y vigente disponible para comprobantes ${ncfType}. Revise Secuencias NCF.`,
+        exhaustedError: `No hay secuencia activa y vigente disponible para comprobantes ${ncfType}. Revise Secuencias NCF.`,
+      });
+
+      const invoiceNumber = await generateNextInvoiceNumber(
+        tx,
+        now.getFullYear()
+      );
 
       const isElectronic = ncfType === "E32";
       const isRfce = isElectronic && dopTotals.total < RFCE_THRESHOLD_DOP;
@@ -241,6 +230,18 @@ export async function POST(
     return NextResponse.json({ invoice }, { status: 201 });
   } catch (err) {
     const message = err instanceof Error ? err.message : "";
+    if (message.startsWith("ALREADY_CONVERTED:")) {
+      return NextResponse.json(
+        { error: message.slice("ALREADY_CONVERTED:".length) },
+        { status: 409 }
+      );
+    }
+    if (message.startsWith("BAD_STATUS:")) {
+      return NextResponse.json(
+        { error: message.slice("BAD_STATUS:".length) },
+        { status: 400 }
+      );
+    }
     if (message.startsWith("NO_SEQUENCE:")) {
       return NextResponse.json(
         { error: message.slice("NO_SEQUENCE:".length) },

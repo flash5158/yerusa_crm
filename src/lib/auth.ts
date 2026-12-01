@@ -35,10 +35,11 @@ export async function getSessionUser(): Promise<SessionUser | null> {
       role: true,
       avatar: true,
       active: true,
+      tokenVersion: true,
     },
   });
 
-  if (!user || !user.active) return null;
+  if (!user || !user.active || payload.ver !== user.tokenVersion) return null;
 
   return {
     id: user.id,
@@ -142,13 +143,15 @@ export async function hashPassword(plain: string): Promise<string> {
 
 export async function createSessionCookieHeader(
   user: SessionUser,
-  isHttps = false
+  isHttps = false,
+  tokenVersion = 0
 ) {
   const token = await signSessionToken({
     userId: user.id,
     email: user.email,
     name: user.name,
     role: user.role,
+    ver: tokenVersion,
   });
 
   return {
@@ -157,7 +160,10 @@ export async function createSessionCookieHeader(
     httpOnly: true,
     sameSite: "lax" as const,
     path: "/",
-    secure: isHttps || process.env.COOKIE_SECURE === "true",
+    secure:
+      isHttps ||
+      process.env.COOKIE_SECURE === "true" ||
+      process.env.NODE_ENV === "production",
     maxAge: 60 * 60 * 24 * 7,
   };
 }

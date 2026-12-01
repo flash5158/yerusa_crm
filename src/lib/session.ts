@@ -6,6 +6,7 @@ export interface SessionPayload {
   email: string;
   name: string;
   role: string; // "ADMIN" | "VENDEDOR"
+  ver: number;
   exp: number;
 }
 
@@ -106,7 +107,14 @@ export async function verifySessionToken(
     const json = decoder.decode(fromBase64Url(payloadB64));
     const parsed = JSON.parse(json) as SessionPayload;
 
-    if (!parsed.userId || !parsed.role || !parsed.exp) return null;
+    if (
+      !parsed.userId ||
+      !parsed.role ||
+      !parsed.exp ||
+      typeof parsed.ver !== "number"
+    ) {
+      return null;
+    }
     if (parsed.exp < Math.floor(Date.now() / 1000)) return null;
 
     return parsed;

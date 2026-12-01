@@ -3,7 +3,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { requireApiAuth } from "@/lib/auth";
 import { recordActivity } from "@/lib/activity";
-import { formatCurrency } from "@/lib/constants";
+import { formatCurrency, parsePagination } from "@/lib/constants";
 import {
   MOVEMENT_CURRENCIES,
   MOVEMENT_TYPES,
@@ -58,7 +58,8 @@ export async function GET(request: NextRequest) {
   const currencyParam = (searchParams.get("currency") ?? "").trim().toUpperCase();
   const categoryParam = (searchParams.get("category") ?? "").trim();
   const monthParam = (searchParams.get("month") ?? "").trim();
-  const q = (searchParams.get("q") ?? "").trim().toLowerCase();
+  const q = (searchParams.get("q") ?? "").trim();
+  const { page, limit, skip } = parsePagination(searchParams);
 
   const where: Prisma.MoneyMovementWhereInput = {};
 
@@ -87,38 +88,40 @@ export async function GET(request: NextRequest) {
     }
   }
 
-  const rowsRaw = await prisma.moneyMovement.findMany({
-    where,
-    orderBy: [{ date: "desc" }, { createdAt: "desc" }],
-    include: {
-      createdBy: { select: { id: true, name: true } },
-    },
-  });
+  if (q) {
+    where.OR = [
+      { category: { contains: q, mode: "insensitive" } },
+      { description: { contains: q, mode: "insensitive" } },
+      { party: { contains: q, mode: "insensitive" } },
+      { paymentMethod: { contains: q, mode: "insensitive" } },
+      { reference: { contains: q, mode: "insensitive" } },
+      { currency: { contains: q, mode: "insensitive" } },
+      { type: { contains: q, mode: "insensitive" } },
+    ];
+  }
 
-  const serialized = rowsRaw.map(serializeMovement);
+  const [total, rowsRaw] = await Promise.all([
+    prisma.moneyMovement.count({ where }),
+    prisma.moneyMovement.findMany({
+      where,
+      orderBy: [{ date: "desc" }, { createdAt: "desc" }],
+      take: limit,
+      skip,
+      include: {
+        createdBy: { select: { id: true, name: true } },
+      },
+    }),
+  ]);
 
-  const movements = q
-    ? serialized.filter((m) => {
-        const hay = [
-          m.category ?? "",
-          m.description ?? "",
-          m.party ?? "",
-          m.paymentMethod ?? "",
-          m.reference ?? "",
-          m.currency,
-          m.type,
-        ]
-          .join(" ")
-          .toLowerCase();
-        return hay.includes(q);
-      })
-    : serialized;
-
+  const movements = rowsRaw.map(serializeMovement);
   const summary = computeAccountingSummary(movements);
 
   return NextResponse.json({
     movements,
     summary,
+    total,
+    page,
+    limit,
   });
 }
 

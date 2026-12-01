@@ -23,7 +23,7 @@ const MESSAGE_INCLUDE = {
       status: true,
       currency: true,
       total: true,
-      client: { select: { name: true } },
+      client: { select: { name: true, assignedToId: true } },
     },
   },
 } as const;
@@ -68,7 +68,23 @@ export async function GET(
     });
   }
 
-  const messages: ChatMessageItem[] = messagesRaw.map(formatChatMessageItem);
+  const messages: ChatMessageItem[] = messagesRaw.map((m) => {
+    const formatted = formatChatMessageItem(m);
+    if (
+      thread.type === "GRUPAL" &&
+      user.role !== "ADMIN" &&
+      m.quote &&
+      m.quote.client.assignedToId !== user.id &&
+      formatted.quote
+    ) {
+      formatted.quote = {
+        ...formatted.quote,
+        clientName: "Cliente privado",
+        total: 0,
+      };
+    }
+    return formatted;
+  });
 
   return NextResponse.json({
     thread: {
@@ -102,6 +118,7 @@ export async function POST(
     const contentType = request.headers.get("content-type") ?? "";
     let rawBody = "";
     let rawQuoteId = "";
+    let requestedMessageType = "";
 
     if (contentType.includes("multipart/form-data")) {
       const form = await request.formData();
@@ -110,6 +127,10 @@ export async function POST(
 
       const quoteEntry = form.get("quoteId");
       rawQuoteId = typeof quoteEntry === "string" ? quoteEntry.trim() : "";
+
+      const typeEntry = form.get("messageType");
+      requestedMessageType =
+        typeof typeEntry === "string" ? typeEntry.trim().toUpperCase() : "";
 
       // El envío de fotos está desactivado: las imágenes en base64 son lo
       // único que puede llenar el almacenamiento de la base de datos.
@@ -130,6 +151,10 @@ export async function POST(
             : "";
       rawQuoteId =
         typeof payload?.quoteId === "string" ? payload.quoteId.trim() : "";
+      requestedMessageType =
+        typeof payload?.messageType === "string"
+          ? payload.messageType.trim().toUpperCase()
+          : "";
 
       // El envío de fotos está desactivado: las imágenes en base64 son lo
       // único que puede llenar el almacenamiento de la base de datos.
@@ -144,6 +169,16 @@ export async function POST(
     if (rawBody.length > 2000) {
       return NextResponse.json(
         { error: "El mensaje no puede superar los 2,000 caracteres." },
+        { status: 400 }
+      );
+    }
+
+    if (
+      thread.type === "GRUPAL" &&
+      (rawQuoteId || requestedMessageType === "COTIZACION")
+    ) {
+      return NextResponse.json(
+        { error: "No se pueden compartir cotizaciones en el chat grupal" },
         { status: 400 }
       );
     }

@@ -233,8 +233,8 @@ export function UsersManager({
   async function handleResetPassword(e: React.FormEvent) {
     e.preventDefault();
     if (!resetTarget) return;
-    if (newPassword.length < 6) {
-      setResetError("La nueva contraseña debe tener al menos 6 caracteres.");
+    if (newPassword.length < 10) {
+      setResetError("La nueva contraseña debe tener al menos 10 caracteres.");
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -760,13 +760,13 @@ export function UsersManager({
               {!editingUser && (
                 <div className="field-group" style={{ marginBottom: 14 }}>
                   <label htmlFor="u-password" className="field-label">
-                    Contraseña inicial (mínimo 6 caracteres)
+                    Contraseña inicial (mínimo 10 caracteres)
                   </label>
                   <input
                     id="u-password"
                     type="password"
                     required
-                    minLength={6}
+                    minLength={10}
                     className="field-input"
                     placeholder="••••••••"
                     value={formPassword}
@@ -885,7 +885,7 @@ export function UsersManager({
                   id="reset-pw-1"
                   type="password"
                   required
-                  minLength={6}
+                  minLength={10}
                   className="field-input"
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
@@ -900,7 +900,7 @@ export function UsersManager({
                   id="reset-pw-2"
                   type="password"
                   required
-                  minLength={6}
+                  minLength={10}
                   className="field-input"
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}

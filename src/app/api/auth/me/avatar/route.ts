@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requireApiAuth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import {
+  MAX_AVATAR_BYTES,
   validateAvatarBuffer,
   validateAvatarDataUrl,
 } from "@/lib/avatar";
@@ -31,6 +32,18 @@ export async function POST(request: Request) {
       return NextResponse.json(
         { error: "Adjunta una foto para actualizar tu perfil." },
         { status: 400 }
+      );
+    }
+    if (fileEntry.size === 0) {
+      return NextResponse.json(
+        { error: "La imagen está vacía." },
+        { status: 400 }
+      );
+    }
+    if (fileEntry.size > MAX_AVATAR_BYTES) {
+      return NextResponse.json(
+        { error: "La foto supera el límite máximo de 2 MB." },
+        { status: 413 }
       );
     }
     const buf = Buffer.from(await fileEntry.arrayBuffer());

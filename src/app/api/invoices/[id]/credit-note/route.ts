@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { prisma } from "@/lib/db";
+import { consumeNextNcfSequence, runSerializableTransaction } from "@/lib/db";
 import { requireApiAuth } from "@/lib/auth";
 import { findAuthorizedInvoice } from "@/lib/access";
 import { recordActivity } from "@/lib/activity";
-import { COMPANY_INFO, formatDOP, formatNcf, round2 } from "@/lib/constants";
+import { COMPANY_INFO, formatDOP, round2 } from "@/lib/constants";
 import {
   CREDIT_NOTE_ITBIS_DAYS_LIMIT,
   buildEcfXmlDocument,
@@ -51,6 +51,16 @@ export async function POST(
     user
   );
   if (accessError || !invoice) return accessError!;
+
+  if (invoice.status === "ANULADA") {
+    return NextResponse.json(
+      {
+        error:
+          "No se puede emitir una nota de crédito sobre un comprobante anulado.",
+      },
+      { status: 409 }
+    );
+  }
 
   try {
     const body = await request.json();
@@ -202,46 +212,49 @@ export async function POST(
     }
 
     const totalAmount = round2(amountWithoutItbis + itbisAmount);
-    const alreadyCredited = round2(
-      invoice.creditNotes.reduce((sum, cn) => sum + cn.totalAmount, 0)
-    );
-
-    if (alreadyCredited + totalAmount > invoice.total + 0.01) {
-      return NextResponse.json(
-        {
-          error:
-            "La suma de las notas de crédito superaría el monto total de la factura original.",
-        },
-        { status: 409 }
-      );
-    }
 
     const rule30DaysWarning = !within30Days
       ? `Han transcurrido ${daysSinceInvoice} días desde la factura original (>30 días). Conforme a la regla DGII (Arts. 8 y 28 Reglamento 293-11), solo se devuelve el precio sin ITBIS.`
       : null;
 
-    const creditNote = await prisma.$transaction(async (tx) => {
-      const sequences = await tx.ncfSequence.findMany({
-        where: { ncfType, active: true },
-        orderBy: { createdAt: "asc" },
+    const creditNote = await runSerializableTransaction(async (tx) => {
+      const freshInvoice = await tx.invoice.findUnique({
+        where: { id: invoice.id },
+        select: {
+          id: true,
+          status: true,
+          total: true,
+          notes: true,
+          creditNotes: { select: { totalAmount: true } },
+        },
       });
 
-      const availableSeq = sequences.find(
-        (seq) => seq.nextNumber <= seq.rangeEnd
-      );
+      if (!freshInvoice) {
+        throw new Error("NOT_FOUND:Factura no encontrada.");
+      }
 
-      if (!availableSeq) {
+      if (freshInvoice.status === "ANULADA") {
         throw new Error(
-          `NO_SEQUENCE:No hay secuencia activa con números disponibles para notas de crédito ${ncfType}. Revise Secuencias NCF.`
+          "VOIDED_INVOICE:No se puede emitir una nota de crédito sobre un comprobante anulado."
         );
       }
 
-      const assignedNumber = availableSeq.nextNumber;
-      const ncf = formatNcf(ncfType, assignedNumber);
+      const alreadyCredited = round2(
+        freshInvoice.creditNotes.reduce((sum, cn) => sum + cn.totalAmount, 0)
+      );
 
-      await tx.ncfSequence.update({
-        where: { id: availableSeq.id },
-        data: { nextNumber: assignedNumber + 1 },
+      if (alreadyCredited + totalAmount > freshInvoice.total + 0.01) {
+        throw new Error(
+          "EXCEEDS_TOTAL:La suma de las notas de crédito superaría el monto total de la factura original."
+        );
+      }
+
+      const { sequence: availableSeq, ncf } = await consumeNextNcfSequence(tx, {
+        ncfType,
+        now,
+        checkExpiry: false,
+        noCandidateError: `No hay secuencia activa con números disponibles para notas de crédito ${ncfType}. Revise Secuencias NCF.`,
+        exhaustedError: `No hay secuencia activa con números disponibles para notas de crédito ${ncfType}. Revise Secuencias NCF.`,
       });
 
       const isElectronic = ncfType === "E34";
@@ -310,14 +323,16 @@ export async function POST(
         modificationCode === 1 &&
         originalBase > 0 &&
         amountWithoutItbis >= originalBase - 0.01 &&
-        invoice.status !== "ANULADA"
+        freshInvoice.status !== "ANULADA"
       ) {
         const noteLine = `[ANULADA CON NOTA DE CRÉDITO ${ncf}] ${reason}`;
         await tx.invoice.update({
-          where: { id: invoice.id },
+          where: { id: freshInvoice.id },
           data: {
             status: "ANULADA",
-            notes: invoice.notes ? `${invoice.notes}\n${noteLine}` : noteLine,
+            notes: freshInvoice.notes
+              ? `${freshInvoice.notes}\n${noteLine}`
+              : noteLine,
           },
         });
       }
@@ -345,6 +360,24 @@ export async function POST(
     );
   } catch (err) {
     const message = err instanceof Error ? err.message : "";
+    if (message.startsWith("NOT_FOUND:")) {
+      return NextResponse.json(
+        { error: message.slice("NOT_FOUND:".length) },
+        { status: 404 }
+      );
+    }
+    if (message.startsWith("VOIDED_INVOICE:")) {
+      return NextResponse.json(
+        { error: message.slice("VOIDED_INVOICE:".length) },
+        { status: 409 }
+      );
+    }
+    if (message.startsWith("EXCEEDS_TOTAL:")) {
+      return NextResponse.json(
+        { error: message.slice("EXCEEDS_TOTAL:".length) },
+        { status: 409 }
+      );
+    }
     if (message.startsWith("NO_SEQUENCE:")) {
       return NextResponse.json(
         { error: message.slice("NO_SEQUENCE:".length) },

@@ -83,9 +83,9 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    if (password.length < 6) {
+    if (password.length < 10) {
       return NextResponse.json(
-        { error: "La contraseña debe tener al menos 6 caracteres." },
+        { error: "La contraseña debe tener al menos 10 caracteres." },
         { status: 400 }
       );
     }

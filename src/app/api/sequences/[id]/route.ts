@@ -81,6 +81,39 @@ export async function PATCH(
       );
     }
 
+    const [issuedInvoices, issuedCreditNotes] = await Promise.all([
+      prisma.invoice.findMany({
+        where: { sequenceId: existing.id },
+        select: { ncf: true },
+      }),
+      prisma.creditNote.findMany({
+        where: { sequenceId: existing.id },
+        select: { ncf: true },
+      }),
+    ]);
+
+    let maxIssued = 0;
+    for (const row of [...issuedInvoices, ...issuedCreditNotes]) {
+      if (row.ncf.startsWith(existing.ncfType)) {
+        const parsed = Number.parseInt(
+          row.ncf.slice(existing.ncfType.length),
+          10
+        );
+        if (!Number.isNaN(parsed) && parsed > maxIssued) {
+          maxIssued = parsed;
+        }
+      }
+    }
+
+    if (maxIssued > 0 && nextNumber <= maxIssued) {
+      return NextResponse.json(
+        {
+          error: `No se puede reducir el siguiente número a ${nextNumber} porque ya existen comprobantes emitidos hasta el #${maxIssued} en esta secuencia (mínimo permitido: ${maxIssued + 1}).`,
+        },
+        { status: 400 }
+      );
+    }
+
     const neverExpires = isNeverExpiringNcfType(existing.ncfType);
     let expiresAt: Date | null = existing.expiresAt;
     if (neverExpires) {

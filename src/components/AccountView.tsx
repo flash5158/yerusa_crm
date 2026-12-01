@@ -242,9 +242,9 @@ export function AccountView({ user }: AccountViewProps) {
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
                 required
-                minLength={6}
+                minLength={10}
               />
-              <p className="field-hint">Mínimo 6 caracteres.</p>
+              <p className="field-hint">Mínimo 10 caracteres.</p>
             </div>
             <div className="field-group">
               <label className="field-label" htmlFor="account-confirm-password">
@@ -258,7 +258,7 @@ export function AccountView({ user }: AccountViewProps) {
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
                 required
-                minLength={6}
+                minLength={10}
               />
             </div>
             {passMsg && (

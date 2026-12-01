@@ -2,6 +2,38 @@ import { NextRequest, NextResponse } from "next/server";
 import { SESSION_COOKIE_NAME, verifySessionToken } from "@/lib/session";
 
 const PUBLIC_PATHS = ["/login", "/api/auth/login"];
+const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+function isSameOriginMutation(request: NextRequest): boolean {
+  const hostHeader =
+    request.headers.get("x-forwarded-host")?.split(",")[0]?.trim() ||
+    request.headers.get("host")?.trim() ||
+    request.nextUrl.host;
+  if (!hostHeader) return false;
+  const expectedHost = hostHeader.toLowerCase();
+
+  const origin = request.headers.get("origin");
+  if (origin) {
+    try {
+      const originUrl = new URL(origin);
+      return originUrl.host.toLowerCase() === expectedHost;
+    } catch {
+      return false;
+    }
+  }
+
+  const referer = request.headers.get("referer");
+  if (referer) {
+    try {
+      const refererUrl = new URL(referer);
+      return refererUrl.host.toLowerCase() === expectedHost;
+    } catch {
+      return false;
+    }
+  }
+
+  return request.headers.get("sec-fetch-site") === "same-origin";
+}
 
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
@@ -12,6 +44,14 @@ export async function middleware(request: NextRequest) {
     pathname === "/favicon.ico"
   ) {
     return NextResponse.next();
+  }
+
+  if (
+    pathname.startsWith("/api/") &&
+    MUTATING_METHODS.has(request.method.toUpperCase()) &&
+    !isSameOriginMutation(request)
+  ) {
+    return NextResponse.json({ error: "Origen no permitido" }, { status: 403 });
   }
 
   const token = request.cookies.get(SESSION_COOKIE_NAME)?.value;

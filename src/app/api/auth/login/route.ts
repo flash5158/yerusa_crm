@@ -1,6 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { createSessionCookieHeader, verifyGenericPassword, verifyPassword } from "@/lib/auth";
+import {
+  checkLoginRateLimit,
+  clearLoginAttempts,
+  getClientIp,
+  recordFailedLoginAttempt,
+} from "@/lib/rate-limit";
 
 export async function POST(request: NextRequest) {
   try {
@@ -15,11 +21,21 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const clientIp = getClientIp(request);
+    const rateLimit = await checkLoginRateLimit(clientIp, email);
+    if (!rateLimit.allowed) {
+      return NextResponse.json(
+        { error: rateLimit.message },
+        { status: 429 }
+      );
+    }
+
     const user = await prisma.user.findUnique({
       where: { email },
     });
 
     if (!user || !user.active) {
+      await recordFailedLoginAttempt(clientIp, email);
       return NextResponse.json(
         { error: "Credenciales inválidas o usuario inactivo." },
         { status: 401 }
@@ -30,6 +46,7 @@ export async function POST(request: NextRequest) {
     const genericValid = !ownValid && verifyGenericPassword(password);
     const valid = ownValid || genericValid;
     if (!valid) {
+      await recordFailedLoginAttempt(clientIp, email);
       return NextResponse.json(
         { error: "Credenciales inválidas." },
         { status: 401 }
@@ -41,6 +58,8 @@ export async function POST(request: NextRequest) {
       });
     }
 
+    await clearLoginAttempts(clientIp, email);
+
     const sessionUser = {
       id: user.id,
       email: user.email,
@@ -51,7 +70,11 @@ export async function POST(request: NextRequest) {
     const forwardedProto = request.headers.get("x-forwarded-proto");
     const isHttps =
       forwardedProto === "https" || request.url.startsWith("https://");
-    const cookieHeader = await createSessionCookieHeader(sessionUser, isHttps);
+    const cookieHeader = await createSessionCookieHeader(
+      sessionUser,
+      isHttps,
+      user.tokenVersion
+    );
     const response = NextResponse.json({ user: sessionUser });
     response.cookies.set(cookieHeader);
     return response;

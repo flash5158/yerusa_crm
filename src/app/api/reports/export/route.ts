@@ -11,7 +11,18 @@ import {
 } from "@/lib/constants";
 
 function csvCell(value: string | number | boolean | null | undefined): string {
-  const str = value === null || value === undefined ? "" : String(value);
+  if (value === null || value === undefined) return "";
+  if (typeof value === "number") {
+    return Number.isFinite(value) ? String(value) : "";
+  }
+  if (typeof value === "boolean") {
+    return String(value);
+  }
+  let str = value;
+  const trimmedStart = str.replace(/^[ \u00A0]+/, "");
+  if (/^[=+\-@\t\r]/.test(trimmedStart)) {
+    str = `'${str}`;
+  }
   if (/[",\n\r;]/.test(str)) {
     return `"${str.replace(/"/g, '""')}"`;
   }

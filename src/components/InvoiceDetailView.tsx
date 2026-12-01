@@ -225,8 +225,8 @@ export function InvoiceDetailView({
   async function handleConfirmAnnul(e: React.FormEvent) {
     e.preventDefault();
     const reason = annulReason.trim();
-    if (reason.length < 2) {
-      setAnnulError("Indique el motivo de anulación (mínimo 2 caracteres).");
+    if (reason.length < 3) {
+      setAnnulError("Indique el motivo de anulación (mínimo 3 caracteres).");
       return;
     }
 

@@ -257,3 +257,21 @@ export function validateRncOrCedula(input: string | null | undefined): RncValida
     warning: "El RNC debe tener 9 dígitos o la cédula 11 dígitos (sin guiones).",
   };
 }
+
+export function parsePagination(
+  searchParams: URLSearchParams,
+  defaultLimit = 50,
+  maxLimit = 100
+): { page: number; limit: number; skip: number } {
+  const rawPage = Number.parseInt(searchParams.get("page") ?? "1", 10);
+  const page = Number.isFinite(rawPage) && rawPage >= 1 ? rawPage : 1;
+  const rawLimit = Number.parseInt(
+    searchParams.get("limit") ?? String(defaultLimit),
+    10
+  );
+  const limit =
+    Number.isFinite(rawLimit) && rawLimit >= 1
+      ? Math.min(maxLimit, rawLimit)
+      : defaultLimit;
+  return { page, limit, skip: (page - 1) * limit };
+}

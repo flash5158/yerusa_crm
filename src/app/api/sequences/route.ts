@@ -11,7 +11,7 @@ import {
 } from "@/lib/invoices";
 
 export async function GET() {
-  const { user, error } = await requireApiAuth();
+  const { user, error } = await requireApiAuth("ADMIN");
   if (error || !user) return error!;
 
   const sequences = await prisma.ncfSequence.findMany({

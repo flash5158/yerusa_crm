@@ -21,6 +21,7 @@ model User {
   role         String   @default("VENDEDOR") // "ADMIN" | "VENDEDOR"
   sellerCode   String?
   active       Boolean  @default(true)
+  tokenVersion Int      @default(0)
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
@@ -387,4 +388,11 @@ model MoneyMovement {
   @@index([currency])
   @@index([category])
   @@index([createdById])
+}
+
+model LoginAttempt {
+  key            String    @id
+  attempts       Int       @default(0)
+  firstAttemptAt DateTime  @default(now())
+  blockedUntil   DateTime?
 }

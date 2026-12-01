@@ -113,6 +113,16 @@ export async function PATCH(
     }
 
     if (action === "ANULAR" || body.status === "ANULADA") {
+      if (user.role !== "ADMIN") {
+        return NextResponse.json(
+          {
+            error:
+              "Solo los administradores pueden anular comprobantes fiscales.",
+          },
+          { status: 403 }
+        );
+      }
+
       if (existing.status === "ANULADA") {
         return NextResponse.json(
           { error: "Este comprobante ya se encuentra anulado." },
@@ -120,10 +130,37 @@ export async function PATCH(
         );
       }
 
+      if (existing.creditNotes.length > 0) {
+        return NextResponse.json(
+          {
+            error:
+              "No se puede anular un comprobante que ya tiene notas de crédito vinculadas.",
+          },
+          { status: 409 }
+        );
+      }
+
+      if (existing.status === "SIMULADO_ENVIADO") {
+        return NextResponse.json(
+          {
+            error:
+              "Un comprobante electrónico ya enviado (SIMULADO_ENVIADO) no se puede anular directamente; debe emitir una Nota de Crédito (E34).",
+          },
+          { status: 409 }
+        );
+      }
+
       const reason =
-        typeof body.reason === "string" && body.reason.trim()
-          ? body.reason.trim()
-          : "Anulación administrativa en entorno DEMO";
+        typeof body.reason === "string" ? body.reason.trim() : "";
+      if (reason.length < 3) {
+        return NextResponse.json(
+          {
+            error:
+              "Debe indicar un motivo de anulación obligatorio de al menos 3 caracteres.",
+          },
+          { status: 400 }
+        );
+      }
 
       const noteLine = `[ANULADA] ${reason}`;
       const nextNotes = existing.notes

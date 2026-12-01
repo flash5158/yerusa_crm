@@ -3,7 +3,7 @@ import { hashPassword, requireApiAuth, verifyGenericPassword, verifyPassword } f
 import { prisma } from "@/lib/db";
 
 // POST /api/auth/me/password — el usuario cambia SU propia contraseña.
-// Reglas: la actual debe ser correcta, la nueva mínimo 6 caracteres,
+// Reglas: la actual debe ser correcta, la nueva mínimo 10 caracteres,
 // distinta de la actual y coincidir con la confirmación.
 export async function POST(request: Request) {
   const { user, error } = await requireApiAuth();
@@ -39,9 +39,9 @@ export async function POST(request: Request) {
     );
   }
 
-  if (newPassword.length < 6) {
+  if (newPassword.length < 10) {
     return NextResponse.json(
-      { error: "La contraseña nueva debe tener al menos 6 caracteres." },
+      { error: "La contraseña nueva debe tener al menos 10 caracteres." },
       { status: 400 }
     );
   }
@@ -83,7 +83,10 @@ export async function POST(request: Request) {
 
   await prisma.user.update({
     where: { id: user.id },
-    data: { passwordHash: await hashPassword(newPassword) },
+    data: {
+      passwordHash: await hashPassword(newPassword),
+      tokenVersion: { increment: 1 },
+    },
   });
 
   return NextResponse.json({ ok: true });

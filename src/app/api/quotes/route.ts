@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import type { Prisma } from "@prisma/client";
-import { prisma } from "@/lib/db";
+import { prisma, runSerializableTransaction } from "@/lib/db";
 import { clientOwnerScope, requireApiAuth } from "@/lib/auth";
 import { findAuthorizedClient } from "@/lib/access";
 import { recordActivity } from "@/lib/activity";
-import { QUOTE_STATUSES, formatCurrency } from "@/lib/constants";
+import { QUOTE_STATUSES, formatCurrency, parsePagination } from "@/lib/constants";
 import {
   computeQuoteTotals,
   countTravelersByCategory,
@@ -48,15 +48,16 @@ export async function GET(request: NextRequest) {
   const statusParam = (searchParams.get("status") ?? "").trim();
   const clientIdParam = (searchParams.get("clientId") ?? "").trim();
   const vendorParam = (searchParams.get("vendorId") ?? "").trim();
-  const q = (searchParams.get("q") ?? "").trim().toLowerCase();
+  const q = (searchParams.get("q") ?? "").trim();
+  const { page, limit, skip } = parsePagination(searchParams);
 
   const scope = clientOwnerScope(user);
-  const clientWhere: Record<string, unknown> = { ...scope };
+  const clientWhere: Prisma.ClientWhereInput = { ...scope };
   if (user.role === "ADMIN" && vendorParam) {
     clientWhere.assignedToId = vendorParam;
   }
 
-  const where: Record<string, unknown> = {
+  const where: Prisma.QuoteWhereInput = {
     client: clientWhere,
   };
 
@@ -66,65 +67,64 @@ export async function GET(request: NextRequest) {
   if (clientIdParam) {
     where.clientId = clientIdParam;
   }
+  if (q) {
+    where.OR = [
+      { orderNumber: { contains: q, mode: "insensitive" } },
+      { quoteNumber: { contains: q, mode: "insensitive" } },
+      { notes: { contains: q, mode: "insensitive" } },
+      { client: { name: { contains: q, mode: "insensitive" } } },
+      { client: { contactName: { contains: q, mode: "insensitive" } } },
+    ];
+  }
 
-  const quotes = await prisma.quote.findMany({
-    where,
-    orderBy: [{ issueDate: "desc" }, { createdAt: "desc" }],
-    include: {
-      client: {
-        select: {
-          id: true,
-          name: true,
-          contactName: true,
-          rncOrCedula: true,
-          stage: true,
-          assignedToId: true,
-          assignedTo: { select: { id: true, name: true } },
+  const [total, quotes] = await Promise.all([
+    prisma.quote.count({ where }),
+    prisma.quote.findMany({
+      where,
+      orderBy: [{ issueDate: "desc" }, { createdAt: "desc" }],
+      take: limit,
+      skip,
+      include: {
+        client: {
+          select: {
+            id: true,
+            name: true,
+            contactName: true,
+            rncOrCedula: true,
+            stage: true,
+            assignedToId: true,
+            assignedTo: { select: { id: true, name: true } },
+          },
         },
-      },
-      createdBy: { select: { id: true, name: true } },
-      travelers: {
-        orderBy: { order: "asc" },
-        select: {
-          id: true,
-          fullName: true,
-          docType: true,
-          docNumber: true,
-          birthDate: true,
-          category: true,
-          relationship: true,
-          order: true,
+        createdBy: { select: { id: true, name: true } },
+        travelers: {
+          orderBy: { order: "asc" },
+          select: {
+            id: true,
+            fullName: true,
+            docType: true,
+            docNumber: true,
+            birthDate: true,
+            category: true,
+            relationship: true,
+            order: true,
+          },
         },
-      },
-      invoices: {
-        select: {
-          id: true,
-          invoiceNumber: true,
-          ncf: true,
-          ncfType: true,
-          status: true,
+        invoices: {
+          select: {
+            id: true,
+            invoiceNumber: true,
+            ncf: true,
+            ncfType: true,
+            status: true,
+          },
         },
+        _count: { select: { items: true, travelers: true } },
       },
-      _count: { select: { items: true, travelers: true } },
-    },
-  });
+    }),
+  ]);
 
-  const filtered = q
-    ? quotes.filter((quote) => {
-        const haystack = [
-          quote.orderNumber ?? "",
-          quote.quoteNumber,
-          quote.client.name,
-          quote.client.contactName ?? "",
-          quote.notes ?? "",
-        ]
-          .join(" ")
-          .toLowerCase();
-        return haystack.includes(q);
-      })
-    : quotes;
-
-  return NextResponse.json({ quotes: filtered });
+  return NextResponse.json({ quotes, total, page, limit });
 }
 
 export async function POST(request: NextRequest) {
@@ -227,7 +227,7 @@ export async function POST(request: NextRequest) {
     const travelerCounts = countTravelersByCategory(travelersResult.travelers);
     const totals = computeQuoteTotals(itemsResult.items, travelerCounts);
 
-    const quote = await prisma.$transaction(async (tx) => {
+    const quote = await runSerializableTransaction(async (tx) => {
       const quoteNumber = await generateNextQuoteNumber(tx);
       const orderNumber = await allocateNextOrderNumber(tx);
 

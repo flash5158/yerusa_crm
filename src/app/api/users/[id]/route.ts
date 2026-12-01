@@ -141,9 +141,18 @@ export async function PATCH(
       }
     }
 
+    const shouldRevokeSessions = role !== existing.role || !active;
+
     const updated = await prisma.user.update({
       where: { id: existing.id },
-      data: { name, email, role, sellerCode, active },
+      data: {
+        name,
+        email,
+        role,
+        sellerCode,
+        active,
+        ...(shouldRevokeSessions ? { tokenVersion: { increment: 1 } } : {}),
+      },
       select: {
         id: true,
         name: true,

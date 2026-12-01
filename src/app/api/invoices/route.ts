@@ -1,5 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
-import { prisma } from "@/lib/db";
+import type { Prisma } from "@prisma/client";
+import {
+  consumeNextNcfSequence,
+  generateNextInvoiceNumber,
+  prisma,
+  runSerializableTransaction,
+} from "@/lib/db";
 import { clientOwnerScope, requireApiAuth } from "@/lib/auth";
 import { findAuthorizedClient, findAuthorizedQuote } from "@/lib/access";
 import { recordActivity } from "@/lib/activity";
@@ -7,13 +13,12 @@ import {
   COMPANY_INFO,
   formatCurrency,
   formatDOP,
-  formatNcf,
+  parsePagination,
   validateRncOrCedula,
 } from "@/lib/constants";
 import {
   computeQuoteTotals,
   convertQuoteLinesForInvoice,
-  countTravelersByCategory,
   formatTravelersSummary,
   type ComputedQuoteTotals,
 } from "@/lib/quotes";
@@ -26,25 +31,6 @@ import {
   isValidNcfTypeForSeries,
 } from "@/lib/invoices";
 
-async function generateNextInvoiceNumber(
-  tx: Parameters<Parameters<typeof prisma.$transaction>[0]>[0],
-  year: number
-): Promise<string> {
-  const prefix = `FAC-${year}-`;
-  const existing = await tx.invoice.findMany({
-    where: { invoiceNumber: { startsWith: prefix } },
-    select: { invoiceNumber: true },
-  });
-  let maxInv = 0;
-  for (const row of existing) {
-    const parsed = Number.parseInt(row.invoiceNumber.slice(prefix.length), 10);
-    if (!Number.isNaN(parsed) && parsed > maxInv) {
-      maxInv = parsed;
-    }
-  }
-  return `${prefix}${String(maxInv + 1).padStart(4, "0")}`;
-}
-
 export async function GET(request: NextRequest) {
   const { user, error } = await requireApiAuth();
   if (error) return error;
@@ -55,15 +41,16 @@ export async function GET(request: NextRequest) {
   const statusParam = (searchParams.get("status") ?? "").trim().toUpperCase();
   const vendorParam = (searchParams.get("vendorId") ?? "").trim();
   const clientIdParam = (searchParams.get("clientId") ?? "").trim();
-  const q = (searchParams.get("q") ?? "").trim().toLowerCase();
+  const q = (searchParams.get("q") ?? "").trim();
+  const { page, limit, skip } = parsePagination(searchParams);
 
   const scope = clientOwnerScope(user);
-  const clientWhere: Record<string, unknown> = { ...scope };
+  const clientWhere: Prisma.ClientWhereInput = { ...scope };
   if (user.role === "ADMIN" && vendorParam) {
     clientWhere.assignedToId = vendorParam;
   }
 
-  const where: Record<string, unknown> = {
+  const where: Prisma.InvoiceWhereInput = {
     client: clientWhere,
   };
 
@@ -82,49 +69,48 @@ export async function GET(request: NextRequest) {
   if (clientIdParam) {
     where.clientId = clientIdParam;
   }
+  if (q) {
+    where.OR = [
+      { invoiceNumber: { contains: q, mode: "insensitive" } },
+      { ncf: { contains: q, mode: "insensitive" } },
+      { ncfType: { contains: q, mode: "insensitive" } },
+      { buyerName: { contains: q, mode: "insensitive" } },
+      { buyerRncOrCedula: { contains: q, mode: "insensitive" } },
+      { client: { name: { contains: q, mode: "insensitive" } } },
+      { quote: { quoteNumber: { contains: q, mode: "insensitive" } } },
+    ];
+  }
 
-  const invoices = await prisma.invoice.findMany({
-    where,
-    orderBy: [{ issueDate: "desc" }, { createdAt: "desc" }],
-    include: {
-      client: {
-        select: {
-          id: true,
-          name: true,
-          rncOrCedula: true,
-          assignedToId: true,
-          assignedTo: { select: { id: true, name: true } },
+  const [total, invoices] = await Promise.all([
+    prisma.invoice.count({ where }),
+    prisma.invoice.findMany({
+      where,
+      orderBy: [{ issueDate: "desc" }, { createdAt: "desc" }],
+      take: limit,
+      skip,
+      include: {
+        client: {
+          select: {
+            id: true,
+            name: true,
+            rncOrCedula: true,
+            assignedToId: true,
+            assignedTo: { select: { id: true, name: true } },
+          },
+        },
+        createdBy: { select: { id: true, name: true } },
+        quote: { select: { id: true, quoteNumber: true } },
+        _count: {
+          select: {
+            items: true,
+            creditNotes: true,
+          },
         },
       },
-      createdBy: { select: { id: true, name: true } },
-      quote: { select: { id: true, quoteNumber: true } },
-      _count: {
-        select: {
-          items: true,
-          creditNotes: true,
-        },
-      },
-    },
-  });
+    }),
+  ]);
 
-  const filtered = q
-    ? invoices.filter((inv) => {
-        const haystack = [
-          inv.invoiceNumber,
-          inv.ncf,
-          inv.ncfType,
-          inv.buyerName,
-          inv.buyerRncOrCedula ?? "",
-          inv.client.name,
-          inv.quote?.quoteNumber ?? "",
-        ]
-          .join(" ")
-          .toLowerCase();
-        return haystack.includes(q);
-      })
-    : invoices;
-
-  return NextResponse.json({ invoices: filtered });
+  return NextResponse.json({ invoices, total, page, limit });
 }
 
 export async function POST(request: NextRequest) {
@@ -260,24 +246,15 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // Partidas: desde body.items o heredadas de la cotización aceptada
+    // Partidas: si viene quoteId, usar siempre los ítems reales de la cotización (ignorar body.items)
     let totals: ComputedQuoteTotals;
-    if (Array.isArray(body.items) && body.items.length > 0) {
-      if (body.items.length > 1000) {
+    if (sourceQuote) {
+      if (sourceQuote.items.length === 0) {
         return NextResponse.json(
-          { error: "La DGII permite un máximo de 1,000 líneas por comprobante." },
+          { error: "La cotización seleccionada no tiene partidas para facturar." },
           { status: 400 }
         );
       }
-      const itemsRes = validateQuoteItemsPayload(body.items);
-      if (itemsRes.error || !itemsRes.items) {
-        return NextResponse.json({ error: itemsRes.error }, { status: 400 });
-      }
-      const travelerCounts = sourceQuote
-        ? countTravelersByCategory(sourceQuote.travelers)
-        : undefined;
-      totals = computeQuoteTotals(itemsRes.items, travelerCounts);
-    } else if (sourceQuote && sourceQuote.items.length > 0) {
       if (sourceQuote.items.length > 1000) {
         return NextResponse.json(
           { error: "La DGII permite un máximo de 1,000 líneas por comprobante." },
@@ -290,6 +267,18 @@ export async function POST(request: NextRequest) {
         currency: sourceQuote.currency,
         exchangeRate: sourceQuote.exchangeRate,
       });
+    } else if (Array.isArray(body.items) && body.items.length > 0) {
+      if (body.items.length > 1000) {
+        return NextResponse.json(
+          { error: "La DGII permite un máximo de 1,000 líneas por comprobante." },
+          { status: 400 }
+        );
+      }
+      const itemsRes = validateQuoteItemsPayload(body.items);
+      if (itemsRes.error || !itemsRes.items) {
+        return NextResponse.json({ error: itemsRes.error }, { status: 400 });
+      }
+      totals = computeQuoteTotals(itemsRes.items);
     } else {
       return NextResponse.json(
         { error: "Debe agregar al menos una partida a la factura." },
@@ -322,47 +311,41 @@ export async function POST(request: NextRequest) {
 
     const now = new Date();
 
-    const result = await prisma.$transaction(async (tx) => {
-      const candidateSeqs = await tx.ncfSequence.findMany({
-        where: { ncfType, active: true },
-        orderBy: { createdAt: "asc" },
-      });
-
-      if (candidateSeqs.length === 0) {
-        throw new Error(
-          `NO_SEQUENCE:No existe una secuencia activa para ${ncfType}. Configure un rango autorizado en Secuencias NCF.`
-        );
-      }
-
-      const availableSeq = candidateSeqs.find(
-        (seq) =>
-          seq.nextNumber <= seq.rangeEnd &&
-          (seq.expiresAt === null || seq.expiresAt.getTime() >= now.getTime())
-      );
-
-      if (!availableSeq) {
-        const hasExpired = candidateSeqs.some(
-          (seq) => seq.expiresAt !== null && seq.expiresAt.getTime() < now.getTime()
-        );
-        const hasExhausted = candidateSeqs.some(
-          (seq) => seq.nextNumber > seq.rangeEnd
-        );
-        if (hasExpired && !hasExhausted) {
+    const result = await runSerializableTransaction(async (tx) => {
+      if (sourceQuote) {
+        const freshQuote = await tx.quote.findUnique({
+          where: { id: sourceQuote.id },
+          select: {
+            quoteNumber: true,
+            status: true,
+            invoices: {
+              select: { id: true, invoiceNumber: true, ncf: true, status: true },
+            },
+          },
+        });
+        if (!freshQuote || freshQuote.status !== "ACEPTADA") {
           throw new Error(
-            `NO_SEQUENCE:La secuencia activa para ${ncfType} está vencida. Emisión bloqueada hasta registrar una nueva secuencia vigente.`
+            "BAD_STATUS:Solo se pueden facturar cotizaciones que estén en estado Aceptada."
           );
         }
-        throw new Error(
-          `NO_SEQUENCE:La secuencia activa para ${ncfType} alcanzó el límite de su rango autorizado (agotada). Emisión bloqueada.`
+        const activeInv = freshQuote.invoices.find(
+          (inv) => inv.status !== "ANULADA"
         );
+        if (activeInv) {
+          throw new Error(
+            `ALREADY_CONVERTED:La cotización ${freshQuote.quoteNumber} ya tiene una factura activa (${activeInv.invoiceNumber} · ${activeInv.ncf}).`
+          );
+        }
       }
 
-      const assignedNumber = availableSeq.nextNumber;
-      const ncf = formatNcf(ncfType, assignedNumber);
-
-      await tx.ncfSequence.update({
-        where: { id: availableSeq.id },
-        data: { nextNumber: assignedNumber + 1 },
+      const {
+        sequence: availableSeq,
+        assignedNumber,
+        ncf,
+      } = await consumeNextNcfSequence(tx, {
+        ncfType,
+        now,
+        checkExpiry: true,
       });
 
       const invoiceNumber = await generateNextInvoiceNumber(tx, now.getFullYear());
@@ -481,6 +464,18 @@ export async function POST(request: NextRequest) {
     );
   } catch (err) {
     const message = err instanceof Error ? err.message : "";
+    if (message.startsWith("ALREADY_CONVERTED:")) {
+      return NextResponse.json(
+        { error: message.slice("ALREADY_CONVERTED:".length) },
+        { status: 409 }
+      );
+    }
+    if (message.startsWith("BAD_STATUS:")) {
+      return NextResponse.json(
+        { error: message.slice("BAD_STATUS:".length) },
+        { status: 400 }
+      );
+    }
     if (message.startsWith("NO_SEQUENCE:")) {
       return NextResponse.json(
         { error: message.slice("NO_SEQUENCE:".length) },

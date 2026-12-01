@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { clientOwnerScope, requireApiAuth } from "@/lib/auth";
 import { recordActivity } from "@/lib/activity";
@@ -7,6 +8,7 @@ import {
   PIPELINE_STAGES,
   STAGE_SHORT_LABELS,
   type PipelineStage,
+  parsePagination,
   round2,
   validateRncOrCedula,
 } from "@/lib/constants";
@@ -22,12 +24,13 @@ export async function GET(request: NextRequest) {
   if (error) return error;
 
   const { searchParams } = new URL(request.url);
-  const q = (searchParams.get("q") ?? "").trim().toLowerCase();
+  const q = (searchParams.get("q") ?? "").trim();
   const stageParam = (searchParams.get("stage") ?? "").trim();
   const vendorParam = (searchParams.get("vendorId") ?? "").trim();
+  const { page, limit, skip } = parsePagination(searchParams);
 
   const scope = clientOwnerScope(user);
-  const where: Record<string, unknown> = { ...scope };
+  const where: Prisma.ClientWhereInput = { ...scope };
 
   if (stageParam && (PIPELINE_STAGES as readonly string[]).includes(stageParam)) {
     where.stage = stageParam;
@@ -38,52 +41,52 @@ export async function GET(request: NextRequest) {
     where.assignedToId = vendorParam;
   }
 
-  const clients = await prisma.client.findMany({
-    where,
-    orderBy: { updatedAt: "desc" },
-    include: {
-      assignedTo: { select: { id: true, name: true, email: true } },
-      followUps: {
-        where: { done: false },
-        orderBy: { dueDate: "asc" },
-        take: 1,
-        select: { id: true, dueDate: true, note: true },
-      },
-      stageHistory: {
-        orderBy: { createdAt: "desc" },
-        take: 1,
-        include: {
-          changedBy: { select: { id: true, name: true } },
+  if (q) {
+    where.OR = [
+      { name: { contains: q, mode: "insensitive" } },
+      { contactName: { contains: q, mode: "insensitive" } },
+      { rncOrCedula: { contains: q, mode: "insensitive" } },
+      { email: { contains: q, mode: "insensitive" } },
+      { phone: { contains: q, mode: "insensitive" } },
+      { requestSummary: { contains: q, mode: "insensitive" } },
+      { source: { contains: q, mode: "insensitive" } },
+    ];
+  }
+
+  const [total, clients] = await Promise.all([
+    prisma.client.count({ where }),
+    prisma.client.findMany({
+      where,
+      orderBy: { updatedAt: "desc" },
+      take: limit,
+      skip,
+      include: {
+        assignedTo: { select: { id: true, name: true, email: true } },
+        followUps: {
+          where: { done: false },
+          orderBy: { dueDate: "asc" },
+          take: 1,
+          select: { id: true, dueDate: true, note: true },
+        },
+        stageHistory: {
+          orderBy: { createdAt: "desc" },
+          take: 1,
+          include: {
+            changedBy: { select: { id: true, name: true } },
+          },
+        },
+        _count: {
+          select: {
+            quotes: true,
+            followUps: true,
+            documents: true,
+          },
         },
       },
-      _count: {
-        select: {
-          quotes: true,
-          followUps: true,
-          documents: true,
-        },
-      },
-    },
-  });
+    }),
+  ]);
 
-  const filtered = q
-    ? clients.filter((c) => {
-        const haystack = [
-          c.name,
-          c.contactName ?? "",
-          c.rncOrCedula ?? "",
-          c.email ?? "",
-          c.phone ?? "",
-          c.requestSummary ?? "",
-          c.source ?? "",
-        ]
-          .join(" ")
-          .toLowerCase();
-        return haystack.includes(q);
-      })
-    : clients;
-
-  return NextResponse.json({ clients: filtered });
+  return NextResponse.json({ clients, total, page, limit });
 }
 
 export async function POST(request: NextRequest) {

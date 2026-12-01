@@ -30,9 +30,9 @@ export async function POST(
           ? body.password
           : "";
 
-    if (newPassword.length < 6) {
+    if (newPassword.length < 10) {
       return NextResponse.json(
-        { error: "La nueva contraseña debe tener al menos 6 caracteres." },
+        { error: "La nueva contraseña debe tener al menos 10 caracteres." },
         { status: 400 }
       );
     }
@@ -40,7 +40,10 @@ export async function POST(
     const passwordHash = await hashPassword(newPassword);
     await prisma.user.update({
       where: { id: target.id },
-      data: { passwordHash },
+      data: {
+        passwordHash,
+        tokenVersion: { increment: 1 },
+      },
     });
 
     await recordActivity({
