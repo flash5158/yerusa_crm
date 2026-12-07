@@ -151,8 +151,9 @@ export function QuotesList({
           <div className="page-eyebrow">Propuestas y tarifas · DOP / USD</div>
           <h1 className="page-title">Cotizaciones</h1>
           <p className="page-subtitle">
-            Tarifas por categoría de viajero, cotizaciones en pesos (DOP) o
-            dólares (USD) con tasa congelada y conversión directa a factura.
+            {isAdmin
+              ? "Tarifas por categoría de viajero, cotizaciones en pesos (DOP) o dólares (USD) con tasa congelada y conversión directa a factura."
+              : "Tarifas por categoría de viajero, cotizaciones en pesos (DOP) o dólares (USD) con tasa congelada."}
           </p>
         </div>
 

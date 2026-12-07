@@ -116,7 +116,7 @@ export function ActivityLogView({
               id="act-search"
               type="search"
               className="field-input"
-              placeholder="Cliente, detalle, número de cotización o NCF..."
+              placeholder={isAdmin ? "Cliente, detalle, número de cotización o NCF..." : "Cliente, detalle o número de cotización..."}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />

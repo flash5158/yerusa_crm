@@ -131,6 +131,19 @@ export function ClientDossier({
 }: ClientDossierProps) {
   const router = useRouter();
   const [client, setClient] = useState<ClientDossierData>(initialClient);
+
+  const visibleActivityLogs = useMemo(
+    () =>
+      isAdmin
+        ? client.activityLogs
+        : client.activityLogs.filter(
+            (act) =>
+              act.entityType !== "INVOICE" &&
+              act.entityType !== "CREDIT_NOTE" &&
+              act.entityType !== "SEQUENCE"
+          ),
+    [client.activityLogs, isAdmin]
+  );
   const [editOpen, setEditOpen] = useState(false);
 
   // Stage transition state
@@ -1278,19 +1291,20 @@ export function ClientDossier({
             <div className="card-header">
               <h2 className="card-title">Historial cronológico completo</h2>
               <span className="badge badge-gold">
-                {client.activityLogs.length} eventos
+                {visibleActivityLogs.length} eventos
               </span>
             </div>
             <div className="card-body">
-              {client.activityLogs.length === 0 ? (
+              {visibleActivityLogs.length === 0 ? (
                 <p className="empty-inline-note">
                   Todavía no hay actividad registrada en esta ficha. Cada cambio
-                  de etapa, nota, seguimiento, cotización o factura quedará
+                  de etapa, nota, seguimiento
+                  {isAdmin ? ", cotización o factura" : " o cotización"} quedará
                   anotado aquí.
                 </p>
               ) : (
                 <ol className="timeline-list">
-                  {client.activityLogs.map((act) => (
+                  {visibleActivityLogs.map((act) => (
                     <li key={act.id} className="timeline-item">
                       <div className="timeline-head">
                         <span

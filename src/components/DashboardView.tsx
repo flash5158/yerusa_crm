@@ -492,6 +492,19 @@ export function DashboardView({ user, summary }: DashboardViewProps) {
 
   const isTeamView = isAdmin && activeTab === "team";
 
+  const visibleRecentActivity = useMemo(
+    () =>
+      user.role === "ADMIN"
+        ? currentScope.recentActivity
+        : currentScope.recentActivity.filter(
+            (act) =>
+              act.entityType !== "INVOICE" &&
+              act.entityType !== "CREDIT_NOTE" &&
+              act.entityType !== "SEQUENCE"
+          ),
+    [currentScope.recentActivity, user.role]
+  );
+
   return (
     <div>
       <div className="page-header">
@@ -504,8 +517,9 @@ export function DashboardView({ user, summary }: DashboardViewProps) {
           </div>
           <h1 className="page-title">Resumen ejecutivo</h1>
           <p className="page-subtitle">
-            Cartera activa, avance del túnel de ventas, evolución semanal y
-            facturación en DOP de {COMPANY_INFO.name}.
+            {user.role === "ADMIN"
+              ? `Cartera activa, avance del túnel de ventas, evolución semanal y facturación en DOP de ${COMPANY_INFO.name}.`
+              : `Cartera activa, avance del túnel de ventas y evolución semanal de ${COMPANY_INFO.name}.`}
           </p>
         </div>
 
@@ -824,13 +838,13 @@ export function DashboardView({ user, summary }: DashboardViewProps) {
             </Link>
           </div>
           <div className="card-body">
-            {currentScope.recentActivity.length === 0 ? (
+            {visibleRecentActivity.length === 0 ? (
               <p className="empty-inline-note">
                 Todavía no hay movimientos registrados bajo este alcance.
               </p>
             ) : (
               <div className="list-stack">
-                {currentScope.recentActivity.slice(0, 8).map((act) => (
+                {visibleRecentActivity.slice(0, 8).map((act) => (
                   <div key={act.id} className="list-item">
                     <div className="list-item-head">
                       <span
