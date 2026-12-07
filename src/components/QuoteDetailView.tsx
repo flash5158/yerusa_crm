@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -211,6 +211,27 @@ export function QuoteDetailView({
   const [converting, setConverting] = useState(false);
   const [convertError, setConvertError] = useState<string | null>(null);
   const [deletingQuote, setDeletingQuote] = useState(false);
+  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
+  const [deleteModalError, setDeleteModalError] = useState<string | null>(null);
+  const editErrorRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (editing && error && editErrorRef.current) {
+      editErrorRef.current.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  }, [editing, error]);
+
+  useEffect(() => {
+    if (!deleteModalOpen) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape" && !deletingQuote) {
+        setDeleteModalOpen(false);
+        setDeleteModalError(null);
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [deleteModalOpen, deletingQuote]);
 
   const activeInvoice = isAdmin
     ? quote.invoices.find((inv) => inv.status !== "ANULADA")
@@ -538,26 +559,24 @@ export function QuoteDetailView({
   }
 
   async function handleDeleteQuote() {
-    if (
-      !window.confirm(
-        `¿Eliminar la cotización ${quote.quoteNumber}? Esta acción no se puede deshacer.`
-      )
-    ) {
-      return;
-    }
     setDeletingQuote(true);
     setError(null);
+    setDeleteModalError(null);
     try {
       const res = await fetch(`/api/quotes/${quote.id}`, { method: "DELETE" });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setError(data.error || "No se pudo eliminar la cotización.");
+        const msg = data.error || "No se pudo eliminar la cotización.";
+        setDeleteModalError(msg);
+        setError(msg);
         return;
       }
       router.push("/cotizaciones");
       router.refresh();
     } catch {
-      setError("Error de conexión al eliminar la cotización.");
+      const msg = "Error de conexión al eliminar la cotización.";
+      setDeleteModalError(msg);
+      setError(msg);
     } finally {
       setDeletingQuote(false);
     }
@@ -637,13 +656,13 @@ export function QuoteDetailView({
               ))}
             </select>
 
-            {canEditItems && (
+            {canEditItems && !editing && (
               <button
                 type="button"
                 className="btn btn-outline"
-                onClick={() => setEditing((v) => !v)}
+                onClick={() => setEditing(true)}
               >
-                {editing ? "Cancelar edición" : "Editar cotización"}
+                Editar cotización
               </button>
             )}
 
@@ -659,12 +678,12 @@ export function QuoteDetailView({
                 >
                   Convertir a factura (B02 / E32)
                 </button>
-                <Link
+                <a
                   href={`/facturacion/nueva?quoteId=${quote.id}`}
                   className="btn btn-outline"
                 >
                   Facturar con otro NCF (B01 / E31...)
-                </Link>
+                </a>
               </>
             )}
 
@@ -681,7 +700,10 @@ export function QuoteDetailView({
                 type="button"
                 className="btn btn-outline"
                 disabled={deletingQuote || saving}
-                onClick={handleDeleteQuote}
+                onClick={() => {
+                  setDeleteModalError(null);
+                  setDeleteModalOpen(true);
+                }}
               >
                 {deletingQuote ? "Eliminando..." : "Eliminar"}
               </button>
@@ -891,6 +913,16 @@ export function QuoteDetailView({
                   />
                 </div>
               </div>
+
+              {error && (
+                <div
+                  ref={editErrorRef}
+                  className="error-box"
+                  style={{ marginTop: 14, marginBottom: 14 }}
+                >
+                  {error}
+                </div>
+              )}
 
               <div className="modal-actions">
                 <button
@@ -1608,6 +1640,79 @@ export function QuoteDetailView({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {deleteModalOpen && (
+        <div
+          className="modal-backdrop no-print"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-quote-modal-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !deletingQuote) {
+              setDeleteModalOpen(false);
+              setDeleteModalError(null);
+            }
+          }}
+        >
+          <div className="modal-card">
+            <div className="modal-header">
+              <div>
+                <div className="page-eyebrow">Confirmar eliminación</div>
+                <h2 id="delete-quote-modal-title" className="modal-title">
+                  Eliminar cotización
+                </h2>
+              </div>
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                onClick={() => {
+                  setDeleteModalOpen(false);
+                  setDeleteModalError(null);
+                }}
+                disabled={deletingQuote}
+              >
+                Cancelar
+              </button>
+            </div>
+
+            <div className="modal-body">
+              <p className="modal-lead">
+                ¿Seguro que deseas eliminar la cotización{" "}
+                <strong className="tabular">{quote.quoteNumber}</strong>? Esta
+                acción no se puede deshacer.
+              </p>
+
+              {deleteModalError && (
+                <div className="error-box" style={{ marginBottom: 14 }}>
+                  {deleteModalError}
+                </div>
+              )}
+
+              <div className="modal-actions">
+                <button
+                  type="button"
+                  className="btn btn-outline"
+                  onClick={() => {
+                    setDeleteModalOpen(false);
+                    setDeleteModalError(null);
+                  }}
+                  disabled={deletingQuote}
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-danger"
+                  onClick={handleDeleteQuote}
+                  disabled={deletingQuote}
+                >
+                  {deletingQuote ? "Eliminando..." : "Eliminar"}
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}

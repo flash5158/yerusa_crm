@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -150,6 +150,8 @@ export function ClientDossier({
   const [stageSaving, setStageSaving] = useState(false);
   const [lossModalOpen, setLossModalOpen] = useState(false);
   const [lossError, setLossError] = useState<string | null>(null);
+  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
+  const [deleteModalError, setDeleteModalError] = useState<string | null>(null);
   const [pageError, setPageError] = useState<string | null>(null);
 
   // Inline request & notes quick editor
@@ -505,30 +507,40 @@ export function ClientDossier({
     }
   }
 
-  async function handleDeleteClient() {
-    if (
-      !window.confirm(
-        `¿Seguro que deseas eliminar la ficha de "${client.name}"? Esta acción no se puede deshacer.`
-      )
-    ) {
-      return;
+  useEffect(() => {
+    if (!deleteModalOpen) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape" && !deletingClient) {
+        setDeleteModalOpen(false);
+        setDeleteModalError(null);
+      }
     }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [deleteModalOpen, deletingClient]);
+
+  async function handleDeleteClient() {
     setDeletingClient(true);
     setPageError(null);
+    setDeleteModalError(null);
     try {
       const res = await fetch(`/api/clients/${client.id}`, {
         method: "DELETE",
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setPageError(data.error || "No se pudo eliminar el cliente.");
+        const msg = data.error || "No se pudo eliminar el cliente.";
+        setDeleteModalError(msg);
+        setPageError(msg);
         setDeletingClient(false);
         return;
       }
       router.push("/clientes");
       router.refresh();
     } catch {
-      setPageError("Error de conexión al eliminar el cliente.");
+      const msg = "Error de conexión al eliminar el cliente.";
+      setDeleteModalError(msg);
+      setPageError(msg);
       setDeletingClient(false);
     }
   }
@@ -597,14 +609,35 @@ export function ClientDossier({
           >
             Editar datos
           </button>
-          <button
-            type="button"
-            className="btn btn-outline"
-            disabled={deletingClient}
-            onClick={handleDeleteClient}
-          >
-            {deletingClient ? "Eliminando..." : "Eliminar"}
-          </button>
+          {isAdmin ? (
+            <button
+              type="button"
+              className="btn btn-outline"
+              disabled={deletingClient}
+              onClick={() => {
+                setDeleteModalError(null);
+                setDeleteModalOpen(true);
+              }}
+            >
+              {deletingClient ? "Eliminando..." : "Eliminar"}
+            </button>
+          ) : (
+            <div style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+              <button
+                type="button"
+                className="btn btn-outline"
+                disabled
+                title="Solo un administrador puede eliminar clientes"
+              >
+                Eliminar
+              </button>
+              <span
+                style={{ fontSize: 12, color: "var(--ink-muted)" }}
+              >
+                Solo un administrador puede eliminar clientes.
+              </span>
+            </div>
+          )}
         </div>
       </div>
 
@@ -1377,6 +1410,78 @@ export function ClientDossier({
           if (ok) setLossModalOpen(false);
         }}
       />
+
+      {deleteModalOpen && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-client-modal-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !deletingClient) {
+              setDeleteModalOpen(false);
+              setDeleteModalError(null);
+            }
+          }}
+        >
+          <div className="modal-card">
+            <div className="modal-header">
+              <div>
+                <div className="page-eyebrow">Confirmar eliminación</div>
+                <h2 id="delete-client-modal-title" className="modal-title">
+                  Eliminar cliente
+                </h2>
+              </div>
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                onClick={() => {
+                  setDeleteModalOpen(false);
+                  setDeleteModalError(null);
+                }}
+                disabled={deletingClient}
+              >
+                Cancelar
+              </button>
+            </div>
+
+            <div className="modal-body">
+              <p className="modal-lead">
+                ¿Seguro que deseas eliminar la ficha de{" "}
+                <strong>{client.name}</strong>? Esta acción no se puede deshacer.
+              </p>
+
+              {deleteModalError && (
+                <div className="error-box" style={{ marginBottom: 14 }}>
+                  {deleteModalError}
+                </div>
+              )}
+
+              <div className="modal-actions">
+                <button
+                  type="button"
+                  className="btn btn-outline"
+                  onClick={() => {
+                    setDeleteModalOpen(false);
+                    setDeleteModalError(null);
+                  }}
+                  disabled={deletingClient}
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-danger"
+                  onClick={handleDeleteClient}
+                  disabled={deletingClient}
+                >
+                  {deletingClient ? "Eliminando..." : "Eliminar"}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

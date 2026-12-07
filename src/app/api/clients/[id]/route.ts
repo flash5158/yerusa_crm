@@ -259,21 +259,37 @@ export async function DELETE(
   const { user, error } = await requireApiAuth();
   if (error) return error;
 
+  if (user.role !== "ADMIN") {
+    return NextResponse.json(
+      { error: "Solo un administrador puede eliminar clientes." },
+      { status: 403 }
+    );
+  }
+
   const { client: existing, error: accessError } = await findAuthorizedClient(
     params.id,
     user
   );
   if (accessError || !existing) return accessError!;
 
-  const invoiceCount = await prisma.invoice.count({
-    where: { clientId: existing.id },
-  });
+  const [invoiceCount, quoteCount, followUpCount, documentCount] =
+    await Promise.all([
+      prisma.invoice.count({ where: { clientId: existing.id } }),
+      prisma.quote.count({ where: { clientId: existing.id } }),
+      prisma.followUp.count({ where: { clientId: existing.id } }),
+      prisma.document.count({ where: { clientId: existing.id } }),
+    ]);
 
-  if (invoiceCount > 0) {
+  const blockers: string[] = [];
+  if (invoiceCount > 0) blockers.push("facturas emitidas");
+  if (quoteCount > 0) blockers.push("cotizaciones");
+  if (followUpCount > 0) blockers.push("seguimientos");
+  if (documentCount > 0) blockers.push("documentos");
+
+  if (blockers.length > 0) {
     return NextResponse.json(
       {
-        error:
-          "No se puede eliminar un cliente con comprobantes fiscales emitidos. Puede moverlo a Perdido para conservar el historial.",
+        error: `No se puede eliminar un cliente con ${blockers.join(", ")} asociados. Puede moverlo a Perdido para conservar el historial.`,
       },
       { status: 409 }
     );

@@ -70,12 +70,16 @@
   box-sizing: border-box;
 }
 
+html {
+  scroll-padding-top: 72px;
+}
+
 html,
 body {
   margin: 0;
   padding: 0;
   max-width: 100%;
-  overflow-x: hidden;
+  overflow-x: clip;
   background-color: var(--bg-canvas);
   color: var(--ink-body);
   font-family: var(--font-sans);
@@ -113,7 +117,7 @@ a {
   display: flex;
   min-height: 100vh;
   width: 100%;
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 .sidebar-backdrop {
@@ -323,7 +327,7 @@ a {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 .topbar {
@@ -565,6 +569,18 @@ a {
   box-shadow: 0 3px 10px rgba(154, 116, 40, 0.24);
 }
 
+.btn-danger {
+  background-color: #b91c1c;
+  color: #ffffff;
+  border-color: #b91c1c;
+}
+
+.btn-danger:hover:not(:disabled) {
+  background-color: #991b1b;
+  border-color: #991b1b;
+  box-shadow: 0 3px 10px rgba(153, 27, 27, 0.24);
+}
+
 .btn-sm {
   padding: 6.5px 12px;
   font-size: 12.5px;
@@ -761,6 +777,8 @@ a {
   margin: 8px 0 5px;
   line-height: 1.15;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .kpi-grid-3 .kpi-value {
@@ -859,9 +877,6 @@ a {
 }
 
 .data-table th {
-  position: sticky;
-  top: 0;
-  z-index: 2;
   text-align: left;
   padding: 9.5px 10px;
   font-size: 10.5px;
@@ -1465,6 +1480,7 @@ a {
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
+  flex-shrink: 0;
 }
 
 .modal-title {
@@ -1475,6 +1491,8 @@ a {
 
 .modal-body {
   padding: 20px 22px 22px;
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
 }
 
