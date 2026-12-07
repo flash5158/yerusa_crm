@@ -276,8 +276,6 @@ model InvoiceItem {
   lineTotal    Float   @default(0)
 
   @@index([invoiceId])
-  @@index([sequenceId])
-  @@index([ncfType])
 }
 
 model CreditNote {
