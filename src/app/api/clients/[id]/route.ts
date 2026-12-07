@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { requireApiAuth } from "@/lib/auth";
+import { FISCAL_ACTIVITY_EXCLUSION, requireApiAuth } from "@/lib/auth";
 import { findAuthorizedClient } from "@/lib/access";
 import { recordActivity } from "@/lib/activity";
 import { emitPipelineEvent } from "@/lib/pipeline-events";
@@ -45,10 +45,17 @@ export async function GET(
         orderBy: { issueDate: "desc" },
         include: {
           createdBy: { select: { id: true, name: true } },
-          _count: { select: { items: true, invoices: true } },
+          _count: {
+            select:
+              user.role === "ADMIN"
+                ? { items: true, invoices: true }
+                : { items: true },
+          },
         },
       },
       invoices: {
+        // El vendedor no recibe facturas: la condición vacía devuelve [].
+        where: user.role === "ADMIN" ? {} : { id: { in: [] } },
         orderBy: { issueDate: "desc" },
         select: {
           id: true,
@@ -61,6 +68,7 @@ export async function GET(
         },
       },
       activityLogs: {
+        where: user.role === "ADMIN" ? {} : FISCAL_ACTIVITY_EXCLUSION,
         orderBy: { createdAt: "desc" },
         take: 100,
         include: {

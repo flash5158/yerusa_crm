@@ -56,7 +56,11 @@ export async function GET(
   );
   if (accessError || !quote) return accessError!;
 
-  return NextResponse.json({ quote });
+  // Las facturas se consultan en el servidor para el bloqueo de edición,
+  // pero nunca se envían al vendedor.
+  return NextResponse.json({
+    quote: user.role === "ADMIN" ? quote : { ...quote, invoices: [] },
+  });
 }
 
 export async function PATCH(
@@ -95,7 +99,9 @@ export async function PATCH(
         return NextResponse.json(
           {
             error:
-              "No se puede cambiar el estado porque esta cotización ya fue convertida en una factura activa.",
+              user.role === "ADMIN"
+                ? "No se puede cambiar el estado porque esta cotización ya fue convertida en una factura activa."
+                : "No se puede cambiar el estado de esta cotización.",
           },
           { status: 409 }
         );
@@ -150,7 +156,9 @@ export async function PATCH(
         return NextResponse.json(
           {
             error:
-              "No se pueden editar las partidas ni los viajeros porque esta cotización ya fue convertida en factura.",
+              user.role === "ADMIN"
+                ? "No se pueden editar las partidas ni los viajeros porque esta cotización ya fue convertida en factura."
+                : "No se pueden editar las partidas ni los viajeros de esta cotización.",
           },
           { status: 409 }
         );
@@ -278,7 +286,10 @@ export async function PATCH(
         detail: `Actualizó cotización ${updated.quoteNumber} (${QUOTE_STATUS_LABELS[updated.status as QuoteStatus] ?? updated.status} · ${updated.currency}) por ${formatCurrency(updated.total, updated.currency)}.`,
       });
 
-      return NextResponse.json({ quote: updated });
+      return NextResponse.json({
+        quote:
+          user.role === "ADMIN" ? updated : { ...updated, invoices: [] },
+      });
     }
 
     const updated = await prisma.quote.update({
@@ -305,7 +316,10 @@ export async function PATCH(
           : `Actualizó notas/vigencia de cotización ${updated.quoteNumber}.`,
     });
 
-    return NextResponse.json({ quote: updated });
+    return NextResponse.json({
+      quote:
+        user.role === "ADMIN" ? updated : { ...updated, invoices: [] },
+    });
   } catch {
     return NextResponse.json(
       { error: "No se pudo actualizar la cotización." },
@@ -331,7 +345,9 @@ export async function DELETE(
     return NextResponse.json(
       {
         error:
-          "No se puede eliminar una cotización que ya tiene facturas vinculadas.",
+          user.role === "ADMIN"
+            ? "No se puede eliminar una cotización que ya tiene facturas vinculadas."
+            : "No se puede eliminar esta cotización.",
       },
       { status: 409 }
     );

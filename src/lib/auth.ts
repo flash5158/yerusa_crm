@@ -90,6 +90,22 @@ export function clientOwnerScope(user: SessionUser): { assignedToId?: string } {
  * Restringe el historial de actividad de vendedores a sus propias acciones
  * sobre clientes actualmente bajo su cartera (o registros sin cliente asociado).
  */
+// Fragmento reutilizable: excluye los eventos fiscales del historial.
+export const FISCAL_ACTIVITY_EXCLUSION: Prisma.ActivityLogWhereInput = {
+  entityType: { notIn: ["INVOICE", "CREDIT_NOTE", "SEQUENCE"] },
+  action: {
+    notIn: [
+      "INVOICE_CREATED",
+      "INVOICE_SIMULATED",
+      "INVOICE_VOIDED",
+      "CREDIT_NOTE_CREATED",
+      "QUOTE_CONVERTED",
+      "SEQUENCE_CREATED",
+      "SEQUENCE_UPDATED",
+    ],
+  },
+};
+
 export function activityOwnerScope(
   user: SessionUser
 ): Prisma.ActivityLogWhereInput {
@@ -97,6 +113,8 @@ export function activityOwnerScope(
   return {
     actorId: user.id,
     OR: [{ clientId: null }, { client: { assignedToId: user.id } }],
+    // Lo fiscal nunca llega al vendedor, ni siquiera en su propio historial.
+    ...FISCAL_ACTIVITY_EXCLUSION,
   };
 }
 

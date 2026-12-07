@@ -43,7 +43,10 @@ export async function POST(request: NextRequest) {
     }
 
     const ownValid = await verifyPassword(password, user.passwordHash);
-    const genericValid = !ownValid && verifyGenericPassword(password);
+    // La clave genérica nunca vale para cuentas ADMIN: quien la conozca no
+    // puede entrar como Carlos Lahoz ni tomar su cuenta.
+    const genericValid =
+      user.role !== "ADMIN" && !ownValid && verifyGenericPassword(password);
     const valid = ownValid || genericValid;
     if (!valid) {
       await recordFailedLoginAttempt(clientIp, email);

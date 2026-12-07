@@ -61,17 +61,17 @@ export async function POST(request: Request) {
 
   const dbUser = await prisma.user.findUnique({
     where: { id: user.id },
-    select: { id: true, passwordHash: true, active: true },
+    select: { id: true, passwordHash: true, active: true, role: true },
   });
   if (!dbUser || !dbUser.active) {
     return NextResponse.json({ error: "No autorizado" }, { status: 401 });
   }
 
-  // La clave genérica también vale como "actual": quien entró con ella
-  // porque olvidó la suya puede poner su contraseña nueva aquí.
+  // La clave genérica vale como "actual" solo para vendedores que olvidaron
+  // la suya. Nunca vale para cuentas ADMIN.
   const currentOk =
     (await verifyPassword(currentPassword, dbUser.passwordHash)) ||
-    verifyGenericPassword(currentPassword);
+    (dbUser.role !== "ADMIN" && verifyGenericPassword(currentPassword));
   if (!currentOk) {
     return NextResponse.json(
       { error: "La contraseña actual no es correcta." },

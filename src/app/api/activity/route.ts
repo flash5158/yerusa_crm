@@ -25,24 +25,28 @@ export async function GET(request: NextRequest) {
     where.actorId = actorParam;
   }
 
+  // Los filtros por parámetro van dentro de AND para que nunca puedan
+  // sobrescribir la exclusión fiscal del alcance del vendedor.
+  const and: Prisma.ActivityLogWhereInput[] = [];
   if (entityTypeParam) {
-    where.entityType = entityTypeParam;
+    and.push({ entityType: entityTypeParam });
   }
   if (actionParam) {
-    where.action = actionParam;
+    and.push({ action: actionParam });
   }
   if (q) {
-    where.AND = [
-      {
-        OR: [
-          { detail: { contains: q, mode: "insensitive" } },
-          { action: { contains: q, mode: "insensitive" } },
-          { entityType: { contains: q, mode: "insensitive" } },
-          { actor: { name: { contains: q, mode: "insensitive" } } },
-          { client: { name: { contains: q, mode: "insensitive" } } },
-        ],
-      },
-    ];
+    and.push({
+      OR: [
+        { detail: { contains: q, mode: "insensitive" } },
+        { action: { contains: q, mode: "insensitive" } },
+        { entityType: { contains: q, mode: "insensitive" } },
+        { actor: { name: { contains: q, mode: "insensitive" } } },
+        { client: { name: { contains: q, mode: "insensitive" } } },
+      ],
+    });
+  }
+  if (and.length > 0) {
+    where.AND = and;
   }
 
   const logs = await prisma.activityLog.findMany({

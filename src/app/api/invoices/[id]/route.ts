@@ -8,7 +8,7 @@ export async function GET(
   _request: NextRequest,
   { params }: { params: { id: string } }
 ) {
-  const { user, error } = await requireApiAuth();
+  const { user, error } = await requireApiAuth("ADMIN");
   if (error) return error;
 
   const { invoice, error: accessError } = await findAuthorizedInvoice(
@@ -24,7 +24,7 @@ export async function PATCH(
   request: NextRequest,
   { params }: { params: { id: string } }
 ) {
-  const { user, error } = await requireApiAuth();
+  const { user, error } = await requireApiAuth("ADMIN");
   if (error) return error;
 
   const { invoice: existing, error: accessError } = await findAuthorizedInvoice(

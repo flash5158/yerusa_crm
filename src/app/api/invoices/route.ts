@@ -32,7 +32,7 @@ import {
 } from "@/lib/invoices";
 
 export async function GET(request: NextRequest) {
-  const { user, error } = await requireApiAuth();
+  const { user, error } = await requireApiAuth("ADMIN");
   if (error) return error;
 
   const { searchParams } = new URL(request.url);
@@ -114,7 +114,7 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const { user, error } = await requireApiAuth();
+  const { user, error } = await requireApiAuth("ADMIN");
   if (error) return error;
 
   try {

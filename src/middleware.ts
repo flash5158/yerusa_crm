@@ -110,6 +110,38 @@ export async function middleware(request: NextRequest) {
     );
   }
 
+  if (pathname.startsWith("/api/sequences") && session.role !== "ADMIN") {
+    return NextResponse.json(
+      { error: "Acceso restringido a administradores" },
+      { status: 403 }
+    );
+  }
+
+  if (pathname.startsWith("/api/users") && session.role !== "ADMIN") {
+    return NextResponse.json(
+      { error: "Acceso restringido a administradores" },
+      { status: 403 }
+    );
+  }
+
+  if (pathname.startsWith("/api/settings") && session.role !== "ADMIN") {
+    return NextResponse.json(
+      { error: "Acceso restringido a administradores" },
+      { status: 403 }
+    );
+  }
+
+  if (
+    pathname.startsWith("/api/quotes/") &&
+    pathname.endsWith("/convert") &&
+    session.role !== "ADMIN"
+  ) {
+    return NextResponse.json(
+      { error: "Acceso restringido a administradores" },
+      { status: 403 }
+    );
+  }
+
   return NextResponse.next();
 }
 

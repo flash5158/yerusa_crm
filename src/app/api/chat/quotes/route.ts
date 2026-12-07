@@ -14,25 +14,24 @@ export async function GET(request: NextRequest) {
   const q = (searchParams.get("q") ?? "").trim();
 
   const ownerScope = clientOwnerScope(user);
+  const searchConditions: Prisma.QuoteWhereInput[] = [
+    { quoteNumber: { contains: q, mode: "insensitive" } },
+    { orderNumber: { contains: q, mode: "insensitive" } },
+    { notes: { contains: q, mode: "insensitive" } },
+    { client: { name: { contains: q, mode: "insensitive" } } },
+    { client: { contactName: { contains: q, mode: "insensitive" } } },
+  ];
+  // La búsqueda por NCF es solo para administradores.
+  if (user.role === "ADMIN") {
+    searchConditions.push({
+      invoices: {
+        some: { ncf: { contains: q, mode: "insensitive" } },
+      },
+    });
+  }
   const where: Prisma.QuoteWhereInput = q
     ? {
-        AND: [
-          { client: ownerScope },
-          {
-            OR: [
-              { quoteNumber: { contains: q, mode: "insensitive" } },
-              { orderNumber: { contains: q, mode: "insensitive" } },
-              { notes: { contains: q, mode: "insensitive" } },
-              { client: { name: { contains: q, mode: "insensitive" } } },
-              { client: { contactName: { contains: q, mode: "insensitive" } } },
-              {
-                invoices: {
-                  some: { ncf: { contains: q, mode: "insensitive" } },
-                },
-              },
-            ],
-          },
-        ],
+        AND: [{ client: ownerScope }, { OR: searchConditions }],
       }
     : { client: ownerScope };
 

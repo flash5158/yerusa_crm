@@ -44,12 +44,16 @@ export async function GET(
   const { searchParams } = new URL(request.url);
   const markRead = searchParams.get("markRead") === "1";
 
-  const messagesRaw = await prisma.chatMessage.findMany({
+  // Se traen los 250 mensajes MÁS RECIENTES y se invierte el orden para
+  // mostrarlos cronológicamente; antes se traían los 250 más antiguos y
+  // los nuevos desaparecían al recargar.
+  const messagesRawDesc = await prisma.chatMessage.findMany({
     where: { threadId: thread.id },
-    orderBy: { createdAt: "asc" },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     take: 250,
     include: MESSAGE_INCLUDE,
   });
+  const messagesRaw = messagesRawDesc.reverse();
 
   if (markRead) {
     const now = new Date();

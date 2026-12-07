@@ -126,11 +126,11 @@ export async function findAuthorizedInvoice(
     };
   }
 
-  if (user.role !== "ADMIN" && invoice.client.assignedToId !== user.id) {
+  if (user.role !== "ADMIN") {
     return {
       invoice: null,
       error: NextResponse.json(
-        { error: "No tiene autorización para acceder a este comprobante." },
+        { error: "Acceso restringido a administradores" },
         { status: 403 }
       ),
     };

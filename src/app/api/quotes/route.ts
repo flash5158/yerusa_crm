@@ -111,6 +111,8 @@ export async function GET(request: NextRequest) {
           },
         },
         invoices: {
+          // El vendedor no recibe facturas: la condición vacía devuelve [].
+          where: user.role === "ADMIN" ? {} : { id: { in: [] } },
           select: {
             id: true,
             invoiceNumber: true,

@@ -145,7 +145,9 @@ export async function GET(request: NextRequest) {
   const lines: string[] = [];
   lines.push(
     csvRow([
-      `${COMPANY_INFO.name} — Reporte Comercial y Fiscal DGII (DEMO)`,
+      user.role === "ADMIN"
+        ? `${COMPANY_INFO.name} — Reporte Comercial y Fiscal DGII (DEMO)`
+        : `${COMPANY_INFO.name} — Reporte Comercial`,
     ])
   );
   lines.push(
@@ -163,8 +165,12 @@ export async function GET(request: NextRequest) {
   lines.push(csvRow(["Valor estimado cerrado (DOP)", closedValue.toFixed(2)]));
   lines.push(csvRow(["Cotizaciones emitidas", quotes.length]));
   lines.push(csvRow(["Cotizaciones aceptadas", acceptedQuotesCount]));
-  lines.push(csvRow(["Facturas activas (sin anuladas)", activeInvoices.length]));
-  lines.push(csvRow(["Total facturado DOP (sin anuladas)", totalInvoicedDop.toFixed(2)]));
+  if (user.role === "ADMIN") {
+    lines.push(csvRow(["Facturas activas (sin anuladas)", activeInvoices.length]));
+    lines.push(
+      csvRow(["Total facturado DOP (sin anuladas)", totalInvoicedDop.toFixed(2)])
+    );
+  }
   lines.push("");
 
   lines.push(csvRow(["=== 2. CARTERA DE CLIENTES Y PROSPECTOS ==="]));
@@ -247,46 +253,48 @@ export async function GET(request: NextRequest) {
   }
   lines.push("");
 
-  lines.push(csvRow(["=== 4. FACTURACIÓN Y COMPROBANTES DGII (DEMO) ==="]));
-  lines.push(
-    csvRow([
-      "Factura",
-      "NCF / e-NCF",
-      "Serie",
-      "Tipo",
-      "Fecha Emisión",
-      "Comprador",
-      "RNC / Cédula Comprador",
-      "Estado",
-      "Ruta RFCE",
-      "TrackId Simulado",
-      "Gravado (DOP)",
-      "Exento (DOP)",
-      "ITBIS (DOP)",
-      "Total (DOP)",
-      "Asesor",
-    ])
-  );
-  for (const inv of invoices) {
+  if (user.role === "ADMIN") {
+    lines.push(csvRow(["=== 4. FACTURACIÓN Y COMPROBANTES DGII (DEMO) ==="]));
     lines.push(
       csvRow([
-        inv.invoiceNumber,
-        inv.ncf,
-        inv.ncfSeries,
-        inv.ncfType,
-        formatDateDO(inv.issueDate),
-        inv.buyerName,
-        inv.buyerRncOrCedula ?? "",
-        inv.status,
-        inv.isRfce ? "Sí (<250k)" : "No",
-        inv.simulatedTrackId ?? "",
-        inv.subtotalTaxable.toFixed(2),
-        inv.subtotalExempt.toFixed(2),
-        inv.itbisAmount.toFixed(2),
-        inv.total.toFixed(2),
-        inv.client.assignedTo.name,
+        "Factura",
+        "NCF / e-NCF",
+        "Serie",
+        "Tipo",
+        "Fecha Emisión",
+        "Comprador",
+        "RNC / Cédula Comprador",
+        "Estado",
+        "Ruta RFCE",
+        "TrackId Simulado",
+        "Gravado (DOP)",
+        "Exento (DOP)",
+        "ITBIS (DOP)",
+        "Total (DOP)",
+        "Asesor",
       ])
     );
+    for (const inv of invoices) {
+      lines.push(
+        csvRow([
+          inv.invoiceNumber,
+          inv.ncf,
+          inv.ncfSeries,
+          inv.ncfType,
+          formatDateDO(inv.issueDate),
+          inv.buyerName,
+          inv.buyerRncOrCedula ?? "",
+          inv.status,
+          inv.isRfce ? "Sí (<250k)" : "No",
+          inv.simulatedTrackId ?? "",
+          inv.subtotalTaxable.toFixed(2),
+          inv.subtotalExempt.toFixed(2),
+          inv.itbisAmount.toFixed(2),
+          inv.total.toFixed(2),
+          inv.client.assignedTo.name,
+        ])
+      );
+    }
   }
 
   const csvBody = "\uFEFF" + lines.join("\r\n");

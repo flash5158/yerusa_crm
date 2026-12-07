@@ -32,7 +32,10 @@ export default async function QuotesPage() {
           select: { category: true },
         },
         invoices: {
-          where: { status: { not: "ANULADA" } },
+          where:
+            user.role === "ADMIN"
+              ? { status: { not: "ANULADA" } }
+              : { id: { in: [] } },
           orderBy: { issueDate: "desc" },
           take: 1,
           select: {

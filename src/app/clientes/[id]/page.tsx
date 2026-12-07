@@ -1,5 +1,5 @@
 import { notFound } from "next/navigation";
-import { requirePageUser } from "@/lib/auth";
+import { FISCAL_ACTIVITY_EXCLUSION, requirePageUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { AppShell } from "@/components/AppShell";
 import {
@@ -39,6 +39,8 @@ export default async function ClientDetailPage({
           },
         },
         invoices: {
+          // El vendedor no recibe facturas: la condición vacía devuelve [].
+          where: user.role === "ADMIN" ? {} : { id: { in: [] } },
           orderBy: { issueDate: "desc" },
           select: {
             id: true,
@@ -51,6 +53,7 @@ export default async function ClientDetailPage({
           },
         },
         activityLogs: {
+          where: user.role === "ADMIN" ? {} : FISCAL_ACTIVITY_EXCLUSION,
           orderBy: { createdAt: "desc" },
           take: 100,
           include: {
