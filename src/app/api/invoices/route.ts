@@ -496,6 +496,9 @@ export async function POST(request: NextRequest) {
             create: totals.items.map((item) => ({
               lineOrder: item.lineOrder,
               description: item.description,
+              article: item.article,
+              serviceDate: item.serviceDate,
+              serviceSchedule: item.serviceSchedule,
               quantity: item.quantity,
               unitPrice: item.unitPrice,
               taxTreatment: item.taxTreatment,

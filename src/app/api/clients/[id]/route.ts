@@ -168,8 +168,9 @@ export async function PATCH(
     const rncCheck = normalizedRnc ? validateRncOrCedula(normalizedRnc) : null;
 
     // N-06: validar formato de email y duplicados por RNC/cédula o email
-    // contra otros clientes (409). Sin índice único en base de datos, la
-    // comprobación en servidor es la protección disponible en esta pasada.
+    // contra otros clientes (409). La unicidad real en base de datos
+    // (índices únicos en Client.email y Client.rncOrCedula) respalda esta
+    // comprobación; si una carrera choca en P2002, el catch responde 409.
     const rawEmail =
       body.email !== undefined
         ? cleanOptString(body.email)
@@ -300,6 +301,23 @@ export async function PATCH(
       return NextResponse.json(
         { error: "El cuerpo de la solicitud no es un JSON válido." },
         { status: 400 }
+      );
+    }
+    // N-06: la unicidad real en base de datos cierra la ventana de
+    // carrera; si dos peticiones concurrentes pasan la comprobación
+    // previa, Prisma devuelve P2002 y se responde 409, no 500.
+    if (
+      err &&
+      typeof err === "object" &&
+      "code" in err &&
+      (err as { code?: unknown }).code === "P2002"
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            "Ya existe otro cliente con ese RNC, cédula o correo electrónico.",
+        },
+        { status: 409 }
       );
     }
     return NextResponse.json(

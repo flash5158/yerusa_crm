@@ -105,8 +105,9 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // N-22: sellerCode sin unicidad en base de datos (requeriría migración):
-    // el servidor rechaza duplicados con 409.
+    // N-22: el servidor rechaza duplicados de sellerCode con 409; la
+    // unicidad real en base de datos (índice único en User.sellerCode)
+    // cierra la ventana de carrera (P2002 → 409 en el catch).
     if (sellerCode) {
       const dupCode = await prisma.user.findFirst({
         where: { sellerCode },
@@ -166,6 +167,23 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         { error: "El cuerpo de la solicitud no es un JSON válido." },
         { status: 400 }
+      );
+    }
+    // N-22: la unicidad real en base de datos cierra la ventana de
+    // carrera; si dos peticiones concurrentes pasan la comprobación
+    // previa, Prisma devuelve P2002 y se responde 409, no 500.
+    if (
+      err &&
+      typeof err === "object" &&
+      "code" in err &&
+      (err as { code?: unknown }).code === "P2002"
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            "Ya existe un usuario con ese correo electrónico o código de vendedor.",
+        },
+        { status: 409 }
       );
     }
     return NextResponse.json(

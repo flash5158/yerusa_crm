@@ -94,6 +94,9 @@ export interface InvoiceDetailData {
     id: string;
     lineOrder: number;
     description: string;
+    article: string | null;
+    serviceDate: string | null;
+    serviceSchedule: string | null;
     quantity: number;
     unitPrice: number;
     taxTreatment: string;
@@ -232,13 +235,13 @@ export function InvoiceDetailView({
       if (redirectToLoginIfUnauthorized(res, router)) return;
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setError(data.error || "No se pudo simular el envío.");
+        setError(data.error || "No se pudo guardar el borrador.");
       } else {
         setNotice(data.notice);
         await refreshInvoice();
       }
     } catch {
-      setError("Error de conexión al simular envío.");
+      setError("Error de conexión al guardar el borrador.");
     } finally {
       setBusyAction(false);
     }
@@ -422,7 +425,7 @@ export function InvoiceDetailView({
                 disabled={busyAction}
                 onClick={handleSimulateSend}
               >
-                {busyAction ? "Procesando..." : "Simular envío a DGII (borrador, sin envío real)"}
+                {busyAction ? "Procesando..." : "Guardar como borrador (sin envío a DGII)"}
               </button>
             )}
 
@@ -736,7 +739,25 @@ export function InvoiceDetailView({
                 {invoice.items.map((item) => (
                   <tr key={item.id}>
                     <td className="tabular">{item.lineOrder}</td>
-                    <td>{item.description}</td>
+                    <td>
+                      <div>{item.description}</div>
+                      {item.article && (
+                        <div className="category-breakdown-hint">
+                          Artículo: {item.article}
+                        </div>
+                      )}
+                      {(item.serviceDate || item.serviceSchedule) && (
+                        <div className="category-breakdown-hint tabular">
+                          {item.serviceDate
+                            ? formatDateDO(item.serviceDate)
+                            : ""}
+                          {item.serviceDate && item.serviceSchedule
+                            ? " · "
+                            : ""}
+                          {item.serviceSchedule ?? ""}
+                        </div>
+                      )}
+                    </td>
                     <td className="num tabular">{item.quantity}</td>
                     <td className="num tabular">{formatDOP(item.unitPrice)}</td>
                     <td>
@@ -779,6 +800,24 @@ export function InvoiceDetailView({
                       {item.taxTreatment === "GRAVADO_18" ? "Gravado 18%" : "Exento"}
                     </span>
                   </div>
+                  {(item.article ||
+                    item.serviceDate ||
+                    item.serviceSchedule) && (
+                    <div style={{ fontSize: 13, color: "var(--ink-body)", lineHeight: 1.45 }}>
+                      {item.article && <div>Artículo: {item.article}</div>}
+                      {(item.serviceDate || item.serviceSchedule) && (
+                        <div className="tabular">
+                          {item.serviceDate
+                            ? formatDateDO(item.serviceDate)
+                            : ""}
+                          {item.serviceDate && item.serviceSchedule
+                            ? " · "
+                            : ""}
+                          {item.serviceSchedule ?? ""}
+                        </div>
+                      )}
+                    </div>
+                  )}
                   <div className="mobile-card-grid">
                     <div className="mobile-card-kv">
                       <div className="mobile-card-k">Cant. × Precio</div>
@@ -826,7 +865,7 @@ export function InvoiceDetailView({
                   <div>
                     TrackId:{" "}
                     <strong className="tabular">
-                      {invoice.simulatedTrackId ?? "SIMULADO PENDIENTE"}
+                      {invoice.simulatedTrackId ?? "BORRADOR PENDIENTE"}
                     </strong>
                   </div>
                   <div style={{ color: "var(--ink-muted)", marginTop: 2 }}>

@@ -15,7 +15,7 @@ export const COMPANY_INFO = {
   slogan: "SI TIRAS LA TOALLA, QUE SEA EN LA PLAYA",
   currency: "DOP",
   itbisRate: 0.18,
-  isDemo: true, // Envío e-CF simulado (sin transmisión real DGII)
+  isDemo: true, // Borrador e-CF (sin envío a DGII)
 } as const;
 
 export const QUOTE_TERMS_PRESETS = [

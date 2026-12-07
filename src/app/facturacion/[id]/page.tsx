@@ -92,7 +92,26 @@ export default async function InvoiceDetailPage({
     },
     quote: invoice.quote,
     createdBy: invoice.createdBy,
-    items: invoice.items,
+    // N-19: InvoiceDetailView espera article/serviceDate/serviceSchedule
+    // como string|null; serviceDate llega de Prisma como Date|null.
+    // El cast es necesario porque el cliente Prisma generado en local es
+    // anterior al esquema con estos campos (Railway lo regenera al construir).
+    items: invoice.items.map((item) => {
+      const structured = item as unknown as {
+        article: string | null;
+        serviceDate: Date | string | null;
+        serviceSchedule: string | null;
+      };
+      return {
+        ...item,
+        article: structured.article ?? null,
+        serviceDate:
+          structured.serviceDate instanceof Date
+            ? structured.serviceDate.toISOString()
+            : (structured.serviceDate ?? null),
+        serviceSchedule: structured.serviceSchedule ?? null,
+      };
+    }),
     creditNotes: invoice.creditNotes.map((cn) => ({
       id: cn.id,
       ncf: cn.ncf,

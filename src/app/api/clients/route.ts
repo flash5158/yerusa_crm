@@ -172,10 +172,11 @@ export async function POST(request: NextRequest) {
     }
 
     const created = await prisma.$transaction(async (tx) => {
-      // N-06: sin unicidad en base de datos (requeriría migración), el
-      // servidor rechaza duplicados por RNC/cédula o por email con 409.
-      // Queda una ventana de carrera mínima entre la lectura y la creación;
-      // la unicidad real exige un índice único en una migración futura.
+      // N-06: el servidor rechaza duplicados por RNC/cédula o por email
+      // con 409; la unicidad real en base de datos (índices únicos en
+      // Client.email y Client.rncOrCedula) cierra la ventana de carrera:
+      // si dos peticiones concurrentes pasan esta lectura, la segunda
+      // choca en P2002 y el catch responde 409.
       if (normalizedRnc) {
         const dupRnc = await tx.client.findFirst({
           where: { rncOrCedula: normalizedRnc },
@@ -284,6 +285,23 @@ export async function POST(request: NextRequest) {
           { status: 409 }
         );
       }
+    }
+    // N-06: la unicidad real en base de datos cierra la ventana de
+    // carrera; si dos peticiones concurrentes pasan la comprobación
+    // previa, Prisma devuelve P2002 y se responde 409, no 500.
+    if (
+      err &&
+      typeof err === "object" &&
+      "code" in err &&
+      (err as { code?: unknown }).code === "P2002"
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            "Ya existe otro cliente con ese RNC, cédula o correo electrónico.",
+        },
+        { status: 409 }
+      );
     }
     return NextResponse.json(
       { error: "No se pudo registrar el cliente." },

@@ -162,7 +162,7 @@ export function InvoicesList({
         <div>
           <strong>Borradores sin envío a la DGII:</strong> los comprobantes
           electrónicos se guardan como <strong>BORRADOR</strong> o{" "}
-          <strong>SIMULADO_ENVIADO</strong> (nunca &ldquo;Aceptado por DGII&rdquo;).
+          <strong>Borrador guardado (sin envío a DGII)</strong> (nunca &ldquo;Aceptado por DGII&rdquo;).
           Para operar en vivo faltan: certificado digital, registro como emisor
           electrónico y secuencias autorizadas reales.
         </div>

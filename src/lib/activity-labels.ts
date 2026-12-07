@@ -15,7 +15,7 @@ export const ACTIVITY_ACTION_LABELS: Record<string, string> = {
   QUOTE_DELETED: "Cotización eliminada",
   QUOTE_CONVERTED: "Cotización convertida",
   INVOICE_CREATED: "Factura emitida",
-  INVOICE_SIMULATED: "Envío e-CF simulado",
+  INVOICE_SIMULATED: "Borrador guardado (sin envío a DGII)",
   INVOICE_VOIDED: "Factura anulada",
   CREDIT_NOTE_CREATED: "Nota de crédito emitida",
   SEQUENCE_CREATED: "Secuencia NCF creada",

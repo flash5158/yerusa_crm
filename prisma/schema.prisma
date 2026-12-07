@@ -37,6 +37,8 @@ model User {
   chatMessages      ChatMessage[]
   chatThreadReads   ChatThreadRead[]
   moneyMovements    MoneyMovement[]
+
+  @@unique([sellerCode])
 }
 
 model Client {
@@ -70,6 +72,9 @@ model Client {
   @@index([stage])
   @@index([assignedToId, updatedAt])
   @@index([updatedAt])
+
+  @@unique([email])
+  @@unique([rncOrCedula])
 }
 
 model StageHistory {
@@ -268,6 +273,9 @@ model InvoiceItem {
   invoice      Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
   lineOrder    Int     @default(1)
   description  String
+  article         String?
+  serviceDate     DateTime?
+  serviceSchedule String?
   quantity     Float   @default(1)
   unitPrice    Float   @default(0)
   taxTreatment String  @default("GRAVADO_18") // "GRAVADO_18" | "EXENTO"

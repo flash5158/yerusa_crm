@@ -555,12 +555,34 @@ export function convertQuoteLinesForInvoice(params: {
     }
     itbisAmount = round2(itbisAmount + lineItbis);
 
+    // N-19: conservar los campos estructurados de la partida en vez de
+    // dejarlos solo incrustados en `description`; la factura guarda así
+    // article, serviceDate y serviceSchedule como dato consultable.
+    // La normalización de serviceDate es la misma que en computeQuoteTotals.
+    let normalizedServiceDate: Date | null = null;
+    if (item.serviceDate instanceof Date) {
+      normalizedServiceDate = Number.isNaN(item.serviceDate.getTime())
+        ? null
+        : item.serviceDate;
+    } else if (typeof item.serviceDate === "string" && item.serviceDate.trim()) {
+      const p = parseDateOnlyParts(item.serviceDate);
+      normalizedServiceDate = p
+        ? new Date(Date.UTC(p.year, p.month - 1, p.day))
+        : null;
+    }
+
     return {
       lineOrder: idx + 1,
-      article: null,
+      article:
+        typeof item.article === "string" && item.article.trim()
+          ? item.article.trim()
+          : null,
       description,
-      serviceDate: null,
-      serviceSchedule: null,
+      serviceDate: normalizedServiceDate,
+      serviceSchedule:
+        typeof item.serviceSchedule === "string" && item.serviceSchedule.trim()
+          ? item.serviceSchedule.trim()
+          : null,
       quantity,
       unitPrice,
       priceAdult: null,

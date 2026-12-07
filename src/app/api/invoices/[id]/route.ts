@@ -64,14 +64,14 @@ export async function PATCH(
         return NextResponse.json(
           {
             error:
-              "Solo los comprobantes electrónicos serie E pueden simular envío a la DGII.",
+              "Solo los comprobantes electrónicos serie E pueden guardarse como borrador sin envío a la DGII.",
           },
           { status: 400 }
         );
       }
       if (existing.status === "ANULADA") {
         return NextResponse.json(
-          { error: "No se puede simular envío de un comprobante anulado." },
+          { error: "No se puede guardar como borrador un comprobante anulado." },
           { status: 409 }
         );
       }
@@ -79,14 +79,14 @@ export async function PATCH(
         return NextResponse.json({
           invoice: existing,
           notice:
-            "Este comprobante ya fue guardado como borrador (SIMULADO_ENVIADO, sin envío a DGII).",
+            "Este comprobante ya fue guardado como borrador (sin envío a DGII).",
         });
       }
 
       const suffix = existing.ncf.slice(-4);
       const trackId = existing.isRfce
-        ? `SIMULADO-RFCE-${existing.ncf}`
-        : `SIMULADO-TRACK-${existing.ncf}`;
+        ? `BORRADOR-RFCE-${existing.ncf}`
+        : `BORRADOR-TRACK-${existing.ncf}`;
       const securityCode = `DM${suffix}`;
 
       // N-11: transición condicional atómica. Dos simulaciones concurrentes
@@ -114,11 +114,11 @@ export async function PATCH(
           return NextResponse.json({
             invoice: fresh,
             notice:
-              "Este comprobante ya fue marcado como SIMULADO_ENVIADO en modo DEMO.",
+              "Este comprobante ya fue guardado como borrador (sin envío a DGII).",
           });
         }
         return NextResponse.json(
-          { error: "No se pudo simular el envío de este comprobante." },
+          { error: "No se pudo guardar este comprobante como borrador." },
           { status: 409 }
         );
       }
@@ -140,7 +140,7 @@ export async function PATCH(
         entityType: "INVOICE",
         entityId: updated.id,
         clientId: updated.clientId,
-        detail: `Simuló envío DGII de ${updated.invoiceNumber} (${updated.ncf}) · TrackId ${trackId}.`,
+        detail: `Guardó borrador sin envío a DGII de ${updated.invoiceNumber} (${updated.ncf}) · TrackId ${trackId}.`,
       });
 
       return NextResponse.json({
@@ -174,7 +174,7 @@ export async function PATCH(
         return NextResponse.json(
           {
             error:
-              "Un comprobante electrónico ya enviado (SIMULADO_ENVIADO) no se puede anular directamente; debe emitir una Nota de Crédito (E34).",
+              "Un comprobante electrónico ya guardado como borrador (sin envío a DGII) no se puede anular directamente; debe emitir una Nota de Crédito (E34).",
           },
           { status: 409 }
         );
@@ -231,7 +231,7 @@ export async function PATCH(
           return NextResponse.json(
             {
               error:
-                "Un comprobante electrónico ya enviado (SIMULADO_ENVIADO) no se puede anular directamente; debe emitir una Nota de Crédito (E34).",
+                "Un comprobante electrónico ya guardado como borrador (sin envío a DGII) no se puede anular directamente; debe emitir una Nota de Crédito (E34).",
             },
             { status: 409 }
           );

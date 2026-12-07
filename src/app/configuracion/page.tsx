@@ -93,7 +93,7 @@ const LIVE_CHECKLIST_ITEMS = [
 ];
 
 const CANNOT_SIMULATE_LIMITS = [
-  "Aceptación fiscal real de la DGII: un e-CF guardado como borrador (SIMULADO_ENVIADO) no tiene validez tributaria.",
+  "Aceptación fiscal real de la DGII: un e-CF guardado como borrador (sin envío a DGII) no tiene validez tributaria.",
   "TrackId y código de seguridad reales: los códigos de borrador sirven solo para validar formato y flujo de interfaz.",
   "Validación del RNC contra el padrón diario de la DGII: el dígito verificador local (módulo 11 / Luhn) solo advierte errores de captura, no confirma estado Activo/Suspendido.",
   "Certificación técnica oficial: el set de pruebas de la DGII debe superarse con certificado real y URLs registradas.",
@@ -159,11 +159,11 @@ export default async function ConfigurationPage() {
           {COMPANY_INFO.name} opera con su RNC real{" "}
           <strong className="tabular">{COMPANY_INFO.rncFormatted}</strong>,
           dirección y teléfonos oficiales. La transmisión electrónica e-CF
-          permanece en modo simulado hasta completar los {pendingCount}{" "}
+          permanece en borrador (sin envío a DGII) hasta completar los {pendingCount}{" "}
           requisitos pendientes ante la DGII (certificado .p12, certificación,
           secuencias autorizadas y clave OFV).
         </div>
-        <span className="badge badge-gold">e-CF Simulado</span>
+        <span className="badge badge-gold">e-CF en borrador</span>
       </div>
 
       <section className="kpi-grid kpi-grid-3" style={{ marginBottom: 24 }}>
@@ -193,7 +193,7 @@ export default async function ConfigurationPage() {
           </div>
           <div className="kpi-value tabular">{invoicesCount}</div>
           <div className="kpi-note">
-            {electronicCount} electrónicos (XML v1.0 en borrador o simulado)
+            {electronicCount} electrónicos (XML v1.0 en borrador)
           </div>
         </div>
       </section>

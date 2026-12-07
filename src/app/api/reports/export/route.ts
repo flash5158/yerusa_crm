@@ -291,7 +291,7 @@ export async function GET(request: NextRequest) {
         "RNC / Cédula Comprador",
         "Estado",
         "Ruta RFCE",
-        "TrackId Simulado",
+        "TrackId (borrador)",
         "Gravado (DOP)",
         "Exento (DOP)",
         "ITBIS (DOP)",

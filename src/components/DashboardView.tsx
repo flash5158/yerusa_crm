@@ -915,7 +915,7 @@ export function DashboardView({ user, summary }: DashboardViewProps) {
                   currentScope.recentInvoices.map((inv) => {
                     const statusLabel =
                       inv.status === "SIMULADO_ENVIADO"
-                        ? "Simulado"
+                        ? "Borrador guardado"
                         : inv.status === "EMITIDA_LOCAL"
                           ? "Emitida"
                           : inv.status === "ANULADA"
@@ -986,7 +986,7 @@ export function DashboardView({ user, summary }: DashboardViewProps) {
                 {currentScope.recentInvoices.map((inv) => {
                   const statusLabel =
                     inv.status === "SIMULADO_ENVIADO"
-                      ? "Simulado"
+                      ? "Borrador guardado"
                       : inv.status === "EMITIDA_LOCAL"
                         ? "Emitida"
                         : inv.status === "ANULADA"

@@ -429,7 +429,7 @@ export function AppShell({ user, children }: AppShellProps) {
                 Borradores e-CF (sin envío a DGII)
               </div>
               <div className="sidebar-footer-sub">
-                Comprobantes e-CF en modo simulado sin envío DGII.
+                Comprobantes e-CF en borrador, sin envío a DGII.
               </div>
             </>
           )}
