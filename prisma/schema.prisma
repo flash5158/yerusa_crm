@@ -68,6 +68,8 @@ model Client {
 
   @@index([assignedToId])
   @@index([stage])
+  @@index([assignedToId, updatedAt])
+  @@index([updatedAt])
 }
 
 model StageHistory {
@@ -82,6 +84,8 @@ model StageHistory {
   createdAt   DateTime @default(now())
 
   @@index([clientId])
+  @@index([createdAt])
+  @@index([clientId, createdAt])
 }
 
 model FollowUp {
@@ -111,6 +115,8 @@ model Document {
   createdAt DateTime @default(now())
 
   @@index([clientId])
+  @@index([createdAt])
+  @@index([clientId, createdAt])
 }
 
 model Quote {
@@ -143,6 +149,9 @@ model Quote {
 
   @@index([clientId])
   @@index([status])
+  @@index([issueDate, createdAt])
+  @@index([createdById])
+  @@index([clientId, status])
 }
 
 model QuoteTraveler {
@@ -246,6 +255,11 @@ model Invoice {
   @@index([clientId])
   @@index([ncfType])
   @@index([issueDate])
+  @@index([status])
+  @@index([quoteId])
+  @@index([sequenceId])
+  @@index([createdById])
+  @@index([ncfSeries, status])
 }
 
 model InvoiceItem {
@@ -262,6 +276,8 @@ model InvoiceItem {
   lineTotal    Float   @default(0)
 
   @@index([invoiceId])
+  @@index([sequenceId])
+  @@index([ncfType])
 }
 
 model CreditNote {
@@ -291,6 +307,8 @@ model CreditNote {
   updatedAt          DateTime     @updatedAt
 
   @@index([invoiceId])
+  @@index([sequenceId])
+  @@index([ncfType])
 }
 
 model ActivityLog {
@@ -328,6 +346,7 @@ model ChatThread {
 
   @@unique([adminId, sellerId])
   @@index([type])
+  @@index([sellerId])
 }
 
 model ChatMessage {
@@ -347,6 +366,7 @@ model ChatMessage {
 
   @@index([threadId, createdAt])
   @@index([quoteId])
+  @@index([threadId, senderId, createdAt])
 }
 
 model ChatThreadRead {
@@ -388,6 +408,7 @@ model MoneyMovement {
   @@index([currency])
   @@index([category])
   @@index([createdById])
+  @@index([date, createdAt])
 }
 
 model LoginAttempt {
@@ -395,4 +416,7 @@ model LoginAttempt {
   attempts       Int       @default(0)
   firstAttemptAt DateTime  @default(now())
   blockedUntil   DateTime?
+
+  @@index([blockedUntil])
+  @@index([firstAttemptAt])
 }

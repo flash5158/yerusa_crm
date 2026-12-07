@@ -158,6 +158,7 @@ export function AppShell({ user, children }: AppShellProps) {
   const pathname = usePathname();
   const router = useRouter();
   const [loggingOut, setLoggingOut] = useState(false);
+  const [logoutError, setLogoutError] = useState<string | null>(null);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [unreadMessages, setUnreadMessages] = useState(0);
   const sidebarNavRef = useRef<HTMLElement | null>(null);
@@ -183,8 +184,12 @@ export function AppShell({ user, children }: AppShellProps) {
     async function fetchUnread() {
       try {
         const res = await fetch("/api/chat/threads", { cache: "no-store" });
+        if (res.status === 401) {
+          router.push("/login");
+          return;
+        }
         if (!res.ok) return;
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
         if (active && typeof data.totalUnread === "number") {
           setUnreadMessages(data.totalUnread);
         }
@@ -215,14 +220,23 @@ export function AppShell({ user, children }: AppShellProps) {
       es.close();
       clearInterval(timer);
     };
-  }, [pathname]);
+  }, []);
 
   async function handleLogout() {
     setLoggingOut(true);
+    setLogoutError(null);
     try {
-      await fetch("/api/auth/logout", { method: "POST" });
+      const res = await fetch("/api/auth/logout", { method: "POST" });
+      if (!res.ok) {
+        setLogoutError("No se pudo cerrar la sesión. Inténtalo de nuevo.");
+        return;
+      }
       router.push("/login");
       router.refresh();
+    } catch {
+      setLogoutError(
+        "Error de conexión al cerrar la sesión. Inténtalo de nuevo."
+      );
     } finally {
       setLoggingOut(false);
     }
@@ -332,7 +346,7 @@ export function AppShell({ user, children }: AppShellProps) {
 
           {user.role === "ADMIN" && (
             <div className="nav-group">
-              <div className="nav-section-label">Fiscal DGII (DEMO)</div>
+              <div className="nav-section-label">Fiscal DGII (borradores)</div>
               <div className="nav-list">
                 {navFiscal.map((item) => {
                   const isActive =
@@ -412,7 +426,7 @@ export function AppShell({ user, children }: AppShellProps) {
             <>
               <div className="sidebar-demo-pill">
                 <span className="sidebar-demo-dot" />
-                Simulación e-CF (DEMO)
+                Borradores e-CF (sin envío a DGII)
               </div>
               <div className="sidebar-footer-sub">
                 Comprobantes e-CF en modo simulado sin envío DGII.
@@ -498,6 +512,18 @@ export function AppShell({ user, children }: AppShellProps) {
                 </div>
               </div>
             </Link>
+            {logoutError && (
+              <span
+                role="alert"
+                style={{
+                  fontSize: 12,
+                  color: "var(--status-danger-fg)",
+                  maxWidth: 180,
+                }}
+              >
+                {logoutError}
+              </span>
+            )}
             <button
               type="button"
               onClick={handleLogout}

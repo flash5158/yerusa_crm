@@ -3,10 +3,20 @@ import { prisma } from "@/lib/db";
 import { createSessionCookieHeader, verifyGenericPassword, verifyPassword } from "@/lib/auth";
 import {
   checkLoginRateLimit,
-  clearLoginAttempts,
+  clearLoginAttemptsForEmail,
   getClientIp,
   recordFailedLoginAttempt,
 } from "@/lib/rate-limit";
+
+/**
+ * SEC-04: hash bcrypt válido de una contraseña ficticia que nadie conoce.
+ * Solo sirve para igualar el tiempo de respuesta cuando el correo no
+ * existe o el usuario está inactivo (se ejecuta un bcrypt.compare igual
+ * que en el camino de usuario válido). No es una credencial: no corresponde
+ * a ninguna cuenta y no concede acceso.
+ */
+const DUMMY_PASSWORD_HASH =
+  "$2a$10$dAdii/sbcU6O3J9yQcm4V.CZWfSRaFeanZLWlBQkN9beFRIOGWQji";
 
 export async function POST(request: NextRequest) {
   try {
@@ -35,9 +45,13 @@ export async function POST(request: NextRequest) {
     });
 
     if (!user || !user.active) {
+      // SEC-04: mismo mensaje y mismo coste bcrypt que en el camino de
+      // usuario válido, para no permitir enumerar correos activos por
+      // mensaje ni por tiempo de respuesta.
+      await verifyPassword(password, DUMMY_PASSWORD_HASH);
       await recordFailedLoginAttempt(clientIp, email);
       return NextResponse.json(
-        { error: "Credenciales inválidas o usuario inactivo." },
+        { error: "Credenciales inválidas." },
         { status: 401 }
       );
     }
@@ -60,7 +74,9 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    await clearLoginAttempts(clientIp, email);
+    // SEC-03: el login válido solo limpia el contador del correo, nunca
+    // el de la IP (ver clearLoginAttemptsForEmail).
+    await clearLoginAttemptsForEmail(email);
 
     const sessionUser = {
       id: user.id,

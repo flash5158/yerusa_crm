@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { prisma } from "@/lib/db";
+import { prisma, runSerializableTransaction } from "@/lib/db";
 import { requireApiAuth, sequenceUsageCountSelect } from "@/lib/auth";
 import { recordActivity } from "@/lib/activity";
 import { formatNcf } from "@/lib/constants";
@@ -68,7 +68,7 @@ export async function POST(request: NextRequest) {
     const description =
       typeof body.description === "string" && body.description.trim()
         ? body.description.trim()
-        : `${typeInfo?.name ?? ncfType} (DEMO)`;
+        : `${typeInfo?.name ?? ncfType} (borrador)`;
 
     const rangeStart = Number.parseInt(String(body.rangeStart), 10);
     const rangeEnd = Number.parseInt(String(body.rangeEnd), 10);
@@ -106,51 +106,19 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const overlappingSeq = await prisma.ncfSequence.findFirst({
-      where: {
-        ncfType,
-        rangeStart: { lte: rangeEnd },
-        rangeEnd: { gte: rangeStart },
-      },
-      select: {
-        description: true,
-        rangeStart: true,
-        rangeEnd: true,
-      },
-    });
-    if (overlappingSeq) {
+    // AUD-05: tope de dígitos DGII. Serie B: 8 dígitos (máx. 99.999.999).
+    // Serie E: 10 dígitos según DGII, pero los campos son Int (Int32) en
+    // Prisma/PostgreSQL (máx. 2.147.483.647); un rango E mayor exige migrar
+    // a BigInt. El tope también hace válida la comparación lexicográfica
+    // de NCF (formatNcf rellena a 8/10 dígitos).
+    const maxRangeEnd = series === "B" ? 99_999_999 : 2_147_483_647;
+    if (rangeEnd > maxRangeEnd) {
       return NextResponse.json(
         {
-          error: `El rango se solapa con la secuencia existente ${overlappingSeq.description} (${overlappingSeq.rangeStart}–${overlappingSeq.rangeEnd}).`,
-        },
-        { status: 400 }
-      );
-    }
-
-    const startNcf = formatNcf(ncfType, rangeStart);
-    const endNcf = formatNcf(ncfType, rangeEnd);
-    const [conflictingInvoice, conflictingCreditNote] = await Promise.all([
-      prisma.invoice.findFirst({
-        where: {
-          ncfType,
-          ncf: { gte: startNcf, lte: endNcf },
-        },
-        select: { ncf: true },
-      }),
-      prisma.creditNote.findFirst({
-        where: {
-          ncfType,
-          ncf: { gte: startNcf, lte: endNcf },
-        },
-        select: { ncf: true },
-      }),
-    ]);
-    const conflictingNcf =
-      conflictingInvoice?.ncf ?? conflictingCreditNote?.ncf;
-    if (conflictingNcf) {
-      return NextResponse.json(
-        {
-          error: `El rango se solapa con el comprobante ya emitido ${conflictingNcf}.`,
+          error:
+            series === "B"
+              ? "La serie B admite como máximo 8 dígitos (hasta 99.999.999) según la DGII."
+              : "La serie E admite como máximo 2.147.483.647 en este sistema (límite Int32 de la base de datos); un rango mayor requiere migrar los campos a BigInt.",
         },
         { status: 400 }
       );
@@ -180,26 +148,75 @@ export async function POST(request: NextRequest) {
     const active = body.active === false ? false : true;
     const isDemo = body.isDemo === false ? false : true;
 
-    const created = await prisma.ncfSequence.create({
-      data: {
-        series,
-        ncfType,
-        description,
-        rangeStart,
-        rangeEnd,
-        nextNumber,
-        expiresAt,
-        active,
-        isDemo,
-      },
-      include: {
-        _count: {
-          select: {
-            invoices: true,
-            creditNotes: true,
+    // AUD-05: el chequeo de solapamiento y la creación van en la misma
+    // transacción serializable; dos POST concurrentes ya no pueden pasar
+    // el chequeo a la vez y crear rangos solapados.
+    const created = await runSerializableTransaction(async (tx) => {
+      const overlappingSeq = await tx.ncfSequence.findFirst({
+        where: {
+          ncfType,
+          rangeStart: { lte: rangeEnd },
+          rangeEnd: { gte: rangeStart },
+        },
+        select: {
+          description: true,
+          rangeStart: true,
+          rangeEnd: true,
+        },
+      });
+      if (overlappingSeq) {
+        throw new Error(
+          `OVERLAP:El rango se solapa con la secuencia existente ${overlappingSeq.description} (${overlappingSeq.rangeStart}–${overlappingSeq.rangeEnd}).`
+        );
+      }
+
+      const startNcf = formatNcf(ncfType, rangeStart);
+      const endNcf = formatNcf(ncfType, rangeEnd);
+      const [conflictingInvoice, conflictingCreditNote] = await Promise.all([
+        tx.invoice.findFirst({
+          where: {
+            ncfType,
+            ncf: { gte: startNcf, lte: endNcf },
+          },
+          select: { ncf: true },
+        }),
+        tx.creditNote.findFirst({
+          where: {
+            ncfType,
+            ncf: { gte: startNcf, lte: endNcf },
+          },
+          select: { ncf: true },
+        }),
+      ]);
+      const conflictingNcf =
+        conflictingInvoice?.ncf ?? conflictingCreditNote?.ncf;
+      if (conflictingNcf) {
+        throw new Error(
+          `OVERLAP:El rango se solapa con el comprobante ya emitido ${conflictingNcf}.`
+        );
+      }
+
+      return tx.ncfSequence.create({
+        data: {
+          series,
+          ncfType,
+          description,
+          rangeStart,
+          rangeEnd,
+          nextNumber,
+          expiresAt,
+          active,
+          isDemo,
+        },
+        include: {
+          _count: {
+            select: {
+              invoices: true,
+              creditNotes: true,
+            },
           },
         },
-      },
+      });
     });
 
     await recordActivity({
@@ -224,7 +241,21 @@ export async function POST(request: NextRequest) {
       },
       { status: 201 }
     );
-  } catch {
+  } catch (err) {
+    // AUD-08: un JSON malformado es un 400 del cliente, no un 500.
+    if (err instanceof SyntaxError) {
+      return NextResponse.json(
+        { error: "El cuerpo de la solicitud no es un JSON válido." },
+        { status: 400 }
+      );
+    }
+    const message = err instanceof Error ? err.message : "";
+    if (message.startsWith("OVERLAP:")) {
+      return NextResponse.json(
+        { error: message.slice("OVERLAP:".length) },
+        { status: 400 }
+      );
+    }
     return NextResponse.json(
       { error: "No se pudo crear la secuencia NCF." },
       { status: 500 }

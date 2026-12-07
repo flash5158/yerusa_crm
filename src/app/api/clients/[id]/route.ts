@@ -4,7 +4,7 @@ import { FISCAL_ACTIVITY_EXCLUSION, requireApiAuth } from "@/lib/auth";
 import { findAuthorizedClient } from "@/lib/access";
 import { recordActivity } from "@/lib/activity";
 import { emitPipelineEvent } from "@/lib/pipeline-events";
-import { round2, validateRncOrCedula } from "@/lib/constants";
+import { round2, validateRncOrCedula, isValidEmail } from "@/lib/constants";
 
 function cleanOptString(val: unknown): string | null {
   if (typeof val !== "string") return null;
@@ -28,21 +28,25 @@ export async function GET(
       assignedTo: { select: { id: true, name: true, email: true, role: true } },
       stageHistory: {
         orderBy: { createdAt: "desc" },
+        take: 100,
         include: {
           changedBy: { select: { id: true, name: true } },
         },
       },
       followUps: {
         orderBy: [{ done: "asc" }, { dueDate: "asc" }],
+        take: 100,
         include: {
           user: { select: { id: true, name: true } },
         },
       },
       documents: {
         orderBy: { createdAt: "desc" },
+        take: 100,
       },
       quotes: {
         orderBy: { issueDate: "desc" },
+        take: 100,
         include: {
           createdBy: { select: { id: true, name: true } },
           _count: {
@@ -125,7 +129,7 @@ export async function PATCH(
     let estimatedValue = existing.estimatedValue;
     if (body.estimatedValue !== undefined) {
       const parsed = Number(body.estimatedValue);
-      if (Number.isNaN(parsed) || parsed < 0) {
+      if (!Number.isFinite(parsed) || parsed < 0) {
         return NextResponse.json(
           { error: "El valor estimado debe ser un monto válido en DOP." },
           { status: 400 }
@@ -163,6 +167,55 @@ export async function PATCH(
       : null;
     const rncCheck = normalizedRnc ? validateRncOrCedula(normalizedRnc) : null;
 
+    // N-06: validar formato de email y duplicados por RNC/cédula o email
+    // contra otros clientes (409). Sin índice único en base de datos, la
+    // comprobación en servidor es la protección disponible en esta pasada.
+    const rawEmail =
+      body.email !== undefined
+        ? cleanOptString(body.email)
+        : existing.email;
+    const email = rawEmail ? rawEmail.toLowerCase() : null;
+    if (email && !isValidEmail(email)) {
+      return NextResponse.json(
+        { error: "El correo electrónico no tiene un formato válido." },
+        { status: 400 }
+      );
+    }
+    if (
+      normalizedRnc &&
+      normalizedRnc !== existing.rncOrCedula
+    ) {
+      const dupRnc = await prisma.client.findFirst({
+        where: { rncOrCedula: normalizedRnc, id: { not: existing.id } },
+        select: { id: true, name: true },
+      });
+      if (dupRnc) {
+        return NextResponse.json(
+          {
+            error: `Ya existe otro cliente con ese RNC o cédula ("${dupRnc.name}").`,
+          },
+          { status: 409 }
+        );
+      }
+    }
+    if (email && email !== (existing.email ?? "").toLowerCase()) {
+      const dupEmail = await prisma.client.findFirst({
+        where: {
+          email: { equals: email, mode: "insensitive" },
+          id: { not: existing.id },
+        },
+        select: { id: true, name: true },
+      });
+      if (dupEmail) {
+        return NextResponse.json(
+          {
+            error: `Ya existe otro cliente con ese correo electrónico ("${dupEmail.name}").`,
+          },
+          { status: 409 }
+        );
+      }
+    }
+
     const updated = await prisma.client.update({
       where: { id: existing.id },
       data: {
@@ -182,10 +235,7 @@ export async function PATCH(
           body.phone !== undefined
             ? cleanOptString(body.phone)
             : existing.phone,
-        email:
-          body.email !== undefined
-            ? cleanOptString(body.email)
-            : existing.email,
+        email,
         address:
           body.address !== undefined
             ? cleanOptString(body.address)
@@ -244,7 +294,14 @@ export async function PATCH(
       client: updated,
       rncWarning: rncCheck?.warning ?? null,
     });
-  } catch {
+  } catch (err) {
+    // AUD-08: un JSON malformado es un 400 del cliente, no un 500.
+    if (err instanceof SyntaxError) {
+      return NextResponse.json(
+        { error: "El cuerpo de la solicitud no es un JSON válido." },
+        { status: 400 }
+      );
+    }
     return NextResponse.json(
       { error: "No se pudo actualizar la ficha del cliente." },
       { status: 500 }

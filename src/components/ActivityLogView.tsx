@@ -3,7 +3,7 @@
 import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import { formatDateTimeDO } from "@/lib/constants";
-import { ACTIVITY_ACTION_BADGE, ACTIVITY_ACTION_LABELS } from "@/lib/activity";
+import { ACTIVITY_ACTION_BADGE, ACTIVITY_ACTION_LABELS } from "@/lib/activity-labels";
 
 export interface ActivityLogRow {
   id: string;
@@ -95,7 +95,7 @@ export function ActivityLogView({
           <p className="page-subtitle">
             {isAdmin
               ? "Bitácora cronológica de cambios de etapa, seguimientos, cotizaciones, comprobantes fiscales y gestión de cuentas."
-              : "Historial completo de tus acciones registradas en clientes, seguimientos, cotizaciones y facturación."}
+              : "Historial completo de tus acciones registradas en clientes, seguimientos y cotizaciones."}
           </p>
         </div>
 

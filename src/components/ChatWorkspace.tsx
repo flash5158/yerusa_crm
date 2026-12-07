@@ -118,6 +118,7 @@ export function ChatWorkspace({
   >(null);
   const [threadsError, setThreadsError] = useState<string | null>(null);
   const [liveStatus, setLiveStatus] = useState<"live" | "polling">("polling");
+  const liveStatusRef = useRef<"live" | "polling">("polling");
   // En móvil 390px: lista de hilos primero, conversación al entrar
   const [mobileShowThread, setMobileShowThread] = useState(false);
 
@@ -349,6 +350,7 @@ export function ChatWorkspace({
   useEffect(() => {
     const es = new EventSource("/api/chat/stream");
     es.addEventListener("connected", () => {
+      liveStatusRef.current = "live";
       setLiveStatus("live");
     });
     es.addEventListener("chat", (ev) => {
@@ -376,10 +378,18 @@ export function ChatWorkspace({
       });
     });
     es.onerror = () => {
+      liveStatusRef.current = "polling";
       setLiveStatus("polling");
     };
 
     const interval = setInterval(() => {
+      if (
+        liveStatusRef.current === "live" &&
+        typeof document !== "undefined" &&
+        document.visibilityState === "visible"
+      ) {
+        return;
+      }
       void runSerializedSync(async () => {
         const currentThreadId = activeThreadIdRef.current;
         if (currentThreadId && canMarkActiveThreadRead()) {

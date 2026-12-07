@@ -4,13 +4,20 @@ import { prisma, runSerializableTransaction } from "@/lib/db";
 import { clientOwnerScope, requireApiAuth } from "@/lib/auth";
 import { findAuthorizedClient } from "@/lib/access";
 import { recordActivity } from "@/lib/activity";
-import { QUOTE_STATUSES, formatCurrency, parsePagination } from "@/lib/constants";
+import {
+  QUOTE_STATUSES,
+  formatCurrency,
+  getRdYear,
+  isValidCalendarDateString,
+  leadingCalendarDate,
+  parsePagination,
+  todayRdDateString,
+} from "@/lib/constants";
 import {
   computeQuoteTotals,
   countTravelersByCategory,
   formatTravelersSummary,
   isValidQuoteCurrency,
-  isValidQuoteStatus,
 } from "@/lib/quotes";
 import {
   parseOptionalUtcDate,
@@ -22,22 +29,23 @@ import { allocateNextOrderNumber } from "@/lib/settings";
 async function generateNextQuoteNumber(
   db: Prisma.TransactionClient | typeof prisma = prisma
 ): Promise<string> {
-  const year = new Date().getFullYear();
+  const year = getRdYear(new Date());
   const prefix = `COT-${year}-`;
-  const existing = await db.quote.findMany({
+  const latest = await db.quote.findFirst({
     where: { quoteNumber: { startsWith: prefix } },
+    orderBy: { quoteNumber: "desc" },
     select: { quoteNumber: true },
   });
 
-  let maxNum = 0;
-  for (const row of existing) {
-    const suffix = row.quoteNumber.slice(prefix.length);
+  let nextNum = 1;
+  if (latest) {
+    const suffix = latest.quoteNumber.slice(prefix.length);
     const parsed = Number.parseInt(suffix, 10);
-    if (!Number.isNaN(parsed) && parsed > maxNum) {
-      maxNum = parsed;
+    if (!Number.isNaN(parsed)) {
+      nextNum = parsed + 1;
     }
   }
-  return `${prefix}${String(maxNum + 1).padStart(4, "0")}`;
+  return `${prefix}${String(nextNum).padStart(4, "0")}`;
 }
 
 export async function GET(request: NextRequest) {
@@ -192,18 +200,33 @@ export async function POST(request: NextRequest) {
       exchangeRate = rateNum;
     }
 
-    const status =
-      typeof body.status === "string" && isValidQuoteStatus(body.status.trim())
-        ? body.status.trim()
-        : "BORRADOR";
+    // N-02: toda cotización nace en BORRADOR; el `status` del body se ignora
+    // (antes se podía crear directamente en ACEPTADA).
+    const status = "BORRADOR";
 
-    const issueDate =
-      typeof body.issueDate === "string" && body.issueDate.trim()
-        ? new Date(body.issueDate.trim())
-        : new Date();
+    // N-21: la fecha de emisión no puede ser futura ni una fecha inexistente.
+    let issueDate = new Date();
+    if (typeof body.issueDate === "string" && body.issueDate.trim()) {
+      const rawIssue = body.issueDate.trim();
+      const leading = leadingCalendarDate(rawIssue);
+      if (leading && !isValidCalendarDateString(leading)) {
+        return NextResponse.json(
+          { error: "La fecha de emisión no es una fecha real." },
+          { status: 400 }
+        );
+      }
+      issueDate = new Date(rawIssue);
+    }
     if (Number.isNaN(issueDate.getTime())) {
       return NextResponse.json(
         { error: "La fecha de emisión no es válida." },
+        { status: 400 }
+      );
+    }
+    const issueDateStr = todayRdDateString(issueDate);
+    if (issueDateStr > todayRdDateString()) {
+      return NextResponse.json(
+        { error: "La fecha de emisión no puede ser futura." },
         { status: 400 }
       );
     }
@@ -216,6 +239,19 @@ export async function POST(request: NextRequest) {
       );
     }
     const validUntil = validUntilRes.date ?? null;
+    // N-21: la vigencia no puede ser anterior a la emisión.
+    if (
+      validUntil &&
+      validUntil.toISOString().slice(0, 10) < issueDateStr
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            "La fecha de vigencia no puede ser anterior a la fecha de emisión.",
+        },
+        { status: 400 }
+      );
+    }
 
     const travelDateRes = parseOptionalUtcDate(body.travelDate);
     if (travelDateRes.error) {
@@ -225,6 +261,19 @@ export async function POST(request: NextRequest) {
       );
     }
     const travelDate = travelDateRes.date ?? null;
+    // N-21: la fecha de viaje no puede ser anterior a la emisión.
+    if (
+      travelDate &&
+      travelDate.toISOString().slice(0, 10) < issueDateStr
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            "La fecha de viaje no puede ser anterior a la fecha de emisión.",
+        },
+        { status: 400 }
+      );
+    }
 
     const travelerCounts = countTravelersByCategory(travelersResult.travelers);
     const totals = computeQuoteTotals(itemsResult.items, travelerCounts);
@@ -278,7 +327,14 @@ export async function POST(request: NextRequest) {
     });
 
     return NextResponse.json({ quote }, { status: 201 });
-  } catch {
+  } catch (err) {
+    // AUD-08: un JSON malformado es un 400 del cliente, no un 500.
+    if (err instanceof SyntaxError) {
+      return NextResponse.json(
+        { error: "El cuerpo de la solicitud no es un JSON válido." },
+        { status: 400 }
+      );
+    }
     return NextResponse.json(
       { error: "No se pudo crear la cotización." },
       { status: 500 }

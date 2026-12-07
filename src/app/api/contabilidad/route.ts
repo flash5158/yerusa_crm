@@ -217,7 +217,14 @@ export async function POST(request: NextRequest) {
       { movement: serializeMovement(created) },
       { status: 201 }
     );
-  } catch {
+  } catch (err) {
+    // AUD-08: un JSON malformado es un 400 del cliente, no un 500.
+    if (err instanceof SyntaxError) {
+      return NextResponse.json(
+        { error: "El cuerpo de la solicitud no es un JSON válido." },
+        { status: 400 }
+      );
+    }
     return NextResponse.json(
       { error: "No se pudo registrar el movimiento contable." },
       { status: 500 }

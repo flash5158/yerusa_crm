@@ -13,6 +13,8 @@ import {
   type TravelerDocType,
   type TravelerRelationship,
   formatCurrency,
+  getRdDateParts,
+  isValidCalendarDateString,
   round2,
 } from "./constants";
 
@@ -130,6 +132,9 @@ export function parseDateOnlyParts(
   if (typeof date === "string") {
     const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(date.trim());
     if (m) {
+      // N-04: una fecha inexistente ("2026-02-30") no es válida; antes se
+      // devolvían sus partes y el Date.UTC posterior hacía rollover a marzo.
+      if (!isValidCalendarDateString(`${m[1]}-${m[2]}-${m[3]}`)) return null;
       return {
         year: Number(m[1]),
         month: Number(m[2]),
@@ -158,7 +163,11 @@ export function calculateAgeAtDate(
 ): number | null {
   const b = parseDateOnlyParts(birthDate);
   if (!b) return null;
-  const r = parseDateOnlyParts(referenceDate ?? new Date());
+  // AUD-07: sin fecha de referencia, "hoy" es hoy en RD, no en UTC.
+  const r =
+    referenceDate === null || referenceDate === undefined
+      ? getRdDateParts(new Date())
+      : parseDateOnlyParts(referenceDate);
   if (!r) return null;
   let age = r.year - b.year;
   if (r.month < b.month || (r.month === b.month && r.day < b.day)) {
@@ -640,7 +649,7 @@ export function buildSimulatedEcfXml(params: {
 
   const tipoPagoCode = params.tipoPago === "CREDITO" ? "2" : "1";
 
-  return `<!-- BORRADOR SIMULADO DEMO — NO VÁLIDO ANTE LA DGII -->
+  return `<!-- BORRADOR — SIN ENVÍO A LA DGII — NO VÁLIDO ANTE LA DGII -->
 <ECF>
   <Encabezado>
     <Version>1.0</Version>

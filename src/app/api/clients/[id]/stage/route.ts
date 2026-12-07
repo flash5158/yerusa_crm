@@ -7,6 +7,7 @@ import { emitPipelineEvent } from "@/lib/pipeline-events";
 import {
   PIPELINE_STAGES,
   STAGE_SHORT_LABELS,
+  isAllowedStageTransition,
   type PipelineStage,
 } from "@/lib/constants";
 
@@ -55,6 +56,44 @@ async function handleStageChange(
 
     if (existing.stage === toStage) {
       return NextResponse.json({ client: existing, unchanged: true });
+    }
+
+    // N-03: la máquina de estados rechaza transiciones no permitidas
+    // (p. ej. CERRADO→SOSPECHOSO o PERDIDO→CERRADO).
+    if (
+      !isAllowedStageTransition(
+        existing.stage as PipelineStage,
+        toStage
+      )
+    ) {
+      return NextResponse.json(
+        {
+          error: `No se puede mover el cliente de ${STAGE_SHORT_LABELS[existing.stage as PipelineStage] ?? existing.stage} a ${STAGE_SHORT_LABELS[toStage] ?? toStage}.`,
+        },
+        { status: 400 }
+      );
+    }
+
+    // N-03: CERRADO exige una cotización aceptada o una factura activa del
+    // cliente; sin evidencia de venta no se puede cerrar.
+    if (toStage === "CERRADO") {
+      const [acceptedQuotes, activeInvoices] = await Promise.all([
+        prisma.quote.count({
+          where: { clientId: existing.id, status: "ACEPTADA" },
+        }),
+        prisma.invoice.count({
+          where: { clientId: existing.id, status: { not: "ANULADA" } },
+        }),
+      ]);
+      if (acceptedQuotes === 0 && activeInvoices === 0) {
+        return NextResponse.json(
+          {
+            error:
+              "Para cerrar la venta el cliente debe tener al menos una cotización aceptada o una factura activa.",
+          },
+          { status: 400 }
+        );
+      }
     }
 
     const result = await prisma.$transaction(async (tx) => {
@@ -113,7 +152,14 @@ async function handleStageChange(
     });
 
     return NextResponse.json(result);
-  } catch {
+  } catch (err) {
+    // AUD-08: un JSON malformado es un 400 del cliente, no un 500.
+    if (err instanceof SyntaxError) {
+      return NextResponse.json(
+        { error: "El cuerpo de la solicitud no es un JSON válido." },
+        { status: 400 }
+      );
+    }
     return NextResponse.json(
       { error: "No se pudo actualizar la etapa del cliente." },
       { status: 500 }

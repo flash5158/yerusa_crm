@@ -105,6 +105,23 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // N-22: sellerCode sin unicidad en base de datos (requeriría migración):
+    // el servidor rechaza duplicados con 409.
+    if (sellerCode) {
+      const dupCode = await prisma.user.findFirst({
+        where: { sellerCode },
+        select: { id: true, name: true },
+      });
+      if (dupCode) {
+        return NextResponse.json(
+          {
+            error: `El código de vendedor "${sellerCode}" ya lo usa ${dupCode.name}.`,
+          },
+          { status: 409 }
+        );
+      }
+    }
+
     const passwordHash = await hashPassword(password);
 
     const created = await prisma.user.create({
@@ -143,7 +160,14 @@ export async function POST(request: NextRequest) {
     });
 
     return NextResponse.json({ user: created }, { status: 201 });
-  } catch {
+  } catch (err) {
+    // AUD-08: un JSON malformado es un 400 del cliente, no un 500.
+    if (err instanceof SyntaxError) {
+      return NextResponse.json(
+        { error: "El cuerpo de la solicitud no es un JSON válido." },
+        { status: 400 }
+      );
+    }
     return NextResponse.json(
       { error: "No se pudo crear el usuario." },
       { status: 500 }

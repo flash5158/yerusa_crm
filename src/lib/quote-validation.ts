@@ -10,6 +10,11 @@ import type {
   TravelerDocType,
   TravelerRelationship,
 } from "./constants";
+import {
+  isValidCalendarDateString,
+  leadingCalendarDate,
+  todayRdDateString,
+} from "./constants";
 
 export interface ValidatedTravelerInput {
   fullName: string;
@@ -74,12 +79,12 @@ export function validateQuoteItemsPayload(
     const quantity = usesCategory ? 1 : Number(raw?.quantity);
     const unitPrice = usesCategory ? 0 : Number(raw?.unitPrice);
 
-    if (!usesCategory && (Number.isNaN(quantity) || quantity <= 0)) {
+    if (!usesCategory && (!Number.isFinite(quantity) || quantity <= 0)) {
       return {
         error: `La cantidad de la partida #${i + 1} debe ser mayor que cero.`,
       };
     }
-    if (!usesCategory && (Number.isNaN(unitPrice) || unitPrice < 0)) {
+    if (!usesCategory && (!Number.isFinite(unitPrice) || unitPrice < 0)) {
       return {
         error: `El precio unitario de la partida #${i + 1} debe ser válido.`,
       };
@@ -172,12 +177,27 @@ export function validateQuoteTravelersPayload(
     let birthDate: Date | null = null;
     if (typeof raw?.birthDate === "string" && raw.birthDate.trim()) {
       const rawDate = raw.birthDate.trim();
+      // N-04: "2026-02-30" no existe; rechazarla en vez de dejar que
+      // `new Date()` la convierta silenciosamente en 2026-03-02.
+      const leading = leadingCalendarDate(rawDate);
+      if (leading && !isValidCalendarDateString(leading)) {
+        return {
+          error: `La fecha de nacimiento del viajero #${i + 1} no es una fecha real (por ejemplo, 2026-02-30 no existe).`,
+        };
+      }
       const parsed = /^\d{4}-\d{2}-\d{2}$/.test(rawDate)
         ? new Date(`${rawDate}T00:00:00.000Z`)
         : new Date(rawDate);
       if (Number.isNaN(parsed.getTime())) {
         return {
           error: `La fecha de nacimiento del viajero #${i + 1} no es válida.`,
+        };
+      }
+      // N-12: el servidor no puede aceptar una fecha de nacimiento futura;
+      // antes solo lo bloqueaba el formulario del cliente.
+      if (parsed.toISOString().slice(0, 10) > todayRdDateString()) {
+        return {
+          error: `La fecha de nacimiento del viajero #${i + 1} no puede ser futura.`,
         };
       }
       birthDate = parsed;
@@ -233,6 +253,12 @@ export function parseOptionalUtcDate(
   }
   const trimmed = raw.trim();
   if (!trimmed) return { date: null };
+  // N-04: rechazar fechas de calendario inexistentes ("2026-02-30") en vez
+  // de dejar que `new Date()` las convierta en 2026-03-02 sin avisar.
+  const leading = leadingCalendarDate(trimmed);
+  if (leading && !isValidCalendarDateString(leading)) {
+    return { error: "La fecha indicada no es una fecha real." };
+  }
   const parsed = /^\d{4}-\d{2}-\d{2}$/.test(trimmed)
     ? new Date(`${trimmed}T00:00:00.000Z`)
     : new Date(trimmed);

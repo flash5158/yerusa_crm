@@ -118,6 +118,8 @@ export async function GET(request: NextRequest) {
           orderBy: [{ issueDate: "desc" }, { invoiceNumber: "desc" }],
           include: {
             client: { select: { assignedTo: { select: { name: true } } } },
+            // AUD-03: las notas de crédito para calcular el ingreso neto.
+            creditNotes: { select: { totalAmount: true } },
           },
         })
       : Promise.resolve([]),
@@ -135,8 +137,28 @@ export async function GET(request: NextRequest) {
       .reduce((s, c) => s + c.estimatedValue, 0)
   );
   const activeInvoices = invoices.filter((inv) => inv.status !== "ANULADA");
+  // AUD-03: el total facturado es NETO de notas de crédito parciales; antes
+  // sumaba el total bruto de cada factura. Por factura se muestra el total
+  // bruto del documento y su columna de notas de crédito.
+  const creditNotesByInvoice = new Map<string, number>();
+  for (const inv of invoices) {
+    const credited = inv.creditNotes.reduce(
+      (sum, cn) => sum + cn.totalAmount,
+      0
+    );
+    creditNotesByInvoice.set(inv.id, round2(credited));
+  }
   const totalInvoicedDop = round2(
-    activeInvoices.reduce((s, inv) => s + inv.total, 0)
+    activeInvoices.reduce(
+      (s, inv) => s + inv.total - (creditNotesByInvoice.get(inv.id) ?? 0),
+      0
+    )
+  );
+  const totalCreditedDop = round2(
+    activeInvoices.reduce(
+      (s, inv) => s + (creditNotesByInvoice.get(inv.id) ?? 0),
+      0
+    )
   );
   const acceptedQuotesCount = quotes.filter(
     (q) => q.status === "ACEPTADA"
@@ -146,7 +168,7 @@ export async function GET(request: NextRequest) {
   lines.push(
     csvRow([
       user.role === "ADMIN"
-        ? `${COMPANY_INFO.name} — Reporte Comercial y Fiscal DGII (DEMO)`
+        ? `${COMPANY_INFO.name} — Reporte Comercial y Fiscal DGII (borradores)`
         : `${COMPANY_INFO.name} — Reporte Comercial`,
     ])
   );
@@ -168,7 +190,10 @@ export async function GET(request: NextRequest) {
   if (user.role === "ADMIN") {
     lines.push(csvRow(["Facturas activas (sin anuladas)", activeInvoices.length]));
     lines.push(
-      csvRow(["Total facturado DOP (sin anuladas)", totalInvoicedDop.toFixed(2)])
+      csvRow(["Total facturado neto DOP (sin anuladas, menos notas de crédito)", totalInvoicedDop.toFixed(2)])
+    );
+    lines.push(
+      csvRow(["Notas de crédito aplicadas (DOP)", totalCreditedDop.toFixed(2)])
     );
   }
   lines.push("");
@@ -254,7 +279,7 @@ export async function GET(request: NextRequest) {
   lines.push("");
 
   if (user.role === "ADMIN") {
-    lines.push(csvRow(["=== 4. FACTURACIÓN Y COMPROBANTES DGII (DEMO) ==="]));
+    lines.push(csvRow(["=== 4. FACTURACIÓN Y COMPROBANTES DGII (borradores) ==="]));
     lines.push(
       csvRow([
         "Factura",
@@ -271,6 +296,7 @@ export async function GET(request: NextRequest) {
         "Exento (DOP)",
         "ITBIS (DOP)",
         "Total (DOP)",
+        "Notas de crédito (DOP)",
         "Asesor",
       ])
     );
@@ -291,6 +317,7 @@ export async function GET(request: NextRequest) {
           inv.subtotalExempt.toFixed(2),
           inv.itbisAmount.toFixed(2),
           inv.total.toFixed(2),
+          (creditNotesByInvoice.get(inv.id) ?? 0).toFixed(2),
           inv.client.assignedTo.name,
         ])
       );

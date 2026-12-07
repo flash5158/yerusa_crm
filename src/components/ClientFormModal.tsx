@@ -1,12 +1,14 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import {
   PIPELINE_STAGES,
   STAGE_LABELS,
   type PipelineStage,
   validateRncOrCedula,
 } from "@/lib/constants";
+import { redirectToLoginIfUnauthorized } from "@/lib/client-api";
 
 export interface ClientFormValues {
   id?: string;
@@ -61,6 +63,7 @@ export function ClientFormModal({
   onClose,
   onSaved,
 }: ClientFormModalProps) {
+  const router = useRouter();
   const [form, setForm] = useState<ClientFormValues>({
     name: "",
     contactName: "",
@@ -81,8 +84,20 @@ export function ClientFormModal({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Clave del formulario cargado (crear, o el id del cliente en edición).
+  // El padre pasa un objeto initialValues nuevo en cada render; sin esta
+  // guarda, el efecto de abajo resetearía el formulario y borraría los
+  // cambios no guardados ante cualquier re-render del padre.
+  const loadedForRef = useRef<string | null>(null);
+
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      loadedForRef.current = null;
+      return;
+    }
+    const key = mode === "edit" ? (initialValues?.id ?? "edit") : "create";
+    if (loadedForRef.current === key) return;
+    loadedForRef.current = key;
     setError(null);
     setForm({
       id: initialValues?.id,
@@ -109,7 +124,7 @@ export function ClientFormModal({
       notes: initialValues?.notes ?? "",
       assignedToId: initialValues?.assignedToId || currentUserId,
     });
-  }, [open, initialValues, currentUserId]);
+  }, [open, initialValues, currentUserId, mode]);
 
   const rncValidation = useMemo(() => {
     if (!form.rncOrCedula.trim()) return null;
@@ -175,7 +190,11 @@ export function ClientFormModal({
         body: JSON.stringify(payload),
       });
 
-      const data = await res.json();
+      if (redirectToLoginIfUnauthorized(res, router)) {
+        setSaving(false);
+        return;
+      }
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setError(data.error || "No se pudo guardar la ficha del cliente.");
         setSaving(false);

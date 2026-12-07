@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   PIPELINE_STAGES,
   STAGE_LABELS,
@@ -11,6 +12,7 @@ import {
   formatDateDO,
 } from "@/lib/constants";
 import { LossReasonModal } from "./LossReasonModal";
+import { redirectToLoginIfUnauthorized } from "@/lib/client-api";
 
 export interface PipelineClientItem {
   id: string;
@@ -85,6 +87,7 @@ export function PipelineBoard({
   vendors,
   isAdmin,
 }: PipelineBoardProps) {
+  const router = useRouter();
   const [clients, setClients] = useState<PipelineClientItem[]>(initialClients);
   const [history, setHistory] = useState<PipelineHistoryEntry[]>(initialHistory);
   const [viewMode, setViewMode] = useState<"kanban" | "list">("kanban");
@@ -93,7 +96,8 @@ export function PipelineBoard({
   const [vendorFilter, setVendorFilter] = useState("");
   const [draggedId, setDraggedId] = useState<string | null>(null);
   const [dragOverStage, setDragOverStage] = useState<PipelineStage | null>(null);
-  const [savingId, setSavingId] = useState<string | null>(null);
+  // Guardado por tarjeta: dos arrastres concurrentes no se pisan entre sí.
+  const [savingIds, setSavingIds] = useState<ReadonlySet<string>>(new Set());
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
   const [liveStatus, setLiveStatus] = useState<"connecting" | "live" | "offline">("connecting");
   const [lastSyncNote, setLastSyncNote] = useState<string | null>(null);
@@ -102,8 +106,12 @@ export function PipelineBoard({
   const refreshPipelineFromServer = useCallback(async (syncNotice?: string) => {
     try {
       const res = await fetch("/api/pipeline", { cache: "no-store" });
-      if (!res.ok) return;
-      const data = await res.json();
+      if (!res.ok) {
+        redirectToLoginIfUnauthorized(res, router);
+        return;
+      }
+      const data = await res.json().catch(() => null);
+      if (!data) return;
       if (Array.isArray(data.clients)) {
         setClients(data.clients);
       }
@@ -116,7 +124,7 @@ export function PipelineBoard({
     } catch {
       // Silencioso en reintentos de fondo
     }
-  }, []);
+  }, [router]);
 
   useEffect(() => {
     let closed = false;
@@ -217,7 +225,7 @@ export function PipelineBoard({
     toStage: PipelineStage,
     reason?: string
   ) {
-    setSavingId(clientId);
+    setSavingIds((prev) => new Set(prev).add(clientId));
     setFeedbackError(null);
     setLossError(null);
 
@@ -228,7 +236,8 @@ export function PipelineBoard({
         body: JSON.stringify({ toStage, reason }),
       });
 
-      const data = await res.json();
+      if (redirectToLoginIfUnauthorized(res, router)) return false;
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         const msg = data.error || "No se pudo cambiar la etapa.";
         if (toStage === "PERDIDO") {
@@ -283,7 +292,11 @@ export function PipelineBoard({
       }
       return false;
     } finally {
-      setSavingId(null);
+      setSavingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(clientId);
+        return next;
+      });
     }
   }
 
@@ -544,7 +557,7 @@ export function PipelineBoard({
                       return (
                         <article
                           key={client.id}
-                          draggable={savingId !== client.id}
+                          draggable={!savingIds.has(client.id)}
                           onDragStart={(e) => handleDragStart(e, client.id)}
                           onDragEnd={handleDragEnd}
                           className={`kanban-card ${
@@ -608,7 +621,7 @@ export function PipelineBoard({
                               aria-label={`Mover etapa de ${client.name}`}
                               className="kanban-stage-select"
                               value={client.stage}
-                              disabled={savingId === client.id}
+                              disabled={savingIds.has(client.id)}
                               onChange={(e) =>
                                 requestStageTransition(
                                   client.id,
@@ -695,7 +708,7 @@ export function PipelineBoard({
                           aria-label={`Cambiar etapa de ${client.name}`}
                           className="field-input field-input-compact"
                           value={client.stage}
-                          disabled={savingId === client.id}
+                          disabled={savingIds.has(client.id)}
                           onChange={(e) =>
                             requestStageTransition(
                               client.id,
@@ -803,7 +816,7 @@ export function PipelineBoard({
                         aria-label={`Cambiar etapa de ${client.name}`}
                         className="field-input"
                         value={client.stage}
-                        disabled={savingId === client.id}
+                        disabled={savingIds.has(client.id)}
                         onChange={(e) =>
                           requestStageTransition(
                             client.id,
@@ -956,7 +969,7 @@ export function PipelineBoard({
       <LossReasonModal
         open={Boolean(lossModal)}
         clientName={lossModal?.clientName ?? ""}
-        loading={Boolean(lossModal && savingId === lossModal.clientId)}
+        loading={Boolean(lossModal && savingIds.has(lossModal.clientId))}
         error={lossError}
         onCancel={() => {
           setLossModal(null);

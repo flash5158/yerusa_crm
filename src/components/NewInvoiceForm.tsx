@@ -312,7 +312,7 @@ export function NewInvoiceForm({
 
       <div className="page-header">
         <div>
-          <div className="page-eyebrow">Emisión fiscal DGII · Modo DEMO</div>
+          <div className="page-eyebrow">Emisión fiscal DGII · Borrador (sin envío a DGII)</div>
           <h1 className="page-title">Emitir nuevo comprobante</h1>
           <p className="page-subtitle">
             Asigna automáticamente el siguiente NCF / e-NCF de la secuencia
@@ -529,7 +529,7 @@ export function NewInvoiceForm({
                       />
                       <div>
                         <div className="radio-card-title">
-                          Serie E · Comprobante Electrónico (e-CF DEMO)
+                          Serie E · Comprobante Electrónico (e-CF — borrador)
                         </div>
                         <div className="radio-card-sub">
                           13 caracteres (E + tipo + 10 dígitos). Genera XML v1.0 en
@@ -770,12 +770,13 @@ export function NewInvoiceForm({
               }}
             >
               <strong style={{ color: "var(--ink-navy)" }}>
-                Aviso DEMO:
+                Aviso:
               </strong>{" "}
-              Se emitirá con el RNC{" "}
+              borrador sin envío a la DGII. Se guardará con el RNC{" "}
               <span className="tabular">{COMPANY_INFO.rncFormatted}</span> (
-              {COMPANY_INFO.name}) en entorno DEMO, sin transmisión real a la
-              DGII.
+              {COMPANY_INFO.name}). Para emitir de verdad faltan: certificado
+              digital (.p12), registro como emisor electrónico ante la DGII,
+              secuencias NCF reales autorizadas y clave OFV.
             </div>
 
             <div className="modal-actions">
@@ -790,8 +791,8 @@ export function NewInvoiceForm({
                 {submitting
                   ? "Emitiendo comprobante..."
                   : series === "E"
-                    ? "Emitir borrador e-CF (DEMO)"
-                    : "Emitir factura serie B (DEMO)"}
+                    ? "Guardar borrador e-CF (sin envío a DGII)"
+                    : "Guardar factura serie B (borrador)"}
               </button>
             </div>
           </div>

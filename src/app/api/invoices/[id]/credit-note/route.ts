@@ -120,9 +120,19 @@ export async function POST(
         body.amountWithoutItbis !== undefined
           ? Number(body.amountWithoutItbis)
           : 0;
-      if (Number.isNaN(requestedBase) || requestedBase < 0) {
+      if (!Number.isFinite(requestedBase) || requestedBase < 0) {
         return NextResponse.json(
           { error: "El monto base indicado no es válido." },
+          { status: 400 }
+        );
+      }
+      // BUG-03: el código 2 tampoco verificaba el tope contra la base original.
+      if (round2(requestedBase) > originalBase) {
+        return NextResponse.json(
+          {
+            error:
+              "El monto base a corregir no puede superar el subtotal de la factura original.",
+          },
           { status: 400 }
         );
       }
@@ -148,7 +158,7 @@ export async function POST(
           ? Number(body.amountWithoutItbis)
           : originalBase;
 
-      if (Number.isNaN(requestedBase) || requestedBase <= 0) {
+      if (!Number.isFinite(requestedBase) || requestedBase <= 0) {
         return NextResponse.json(
           {
             error:
@@ -157,7 +167,7 @@ export async function POST(
           { status: 400 }
         );
       }
-      if (requestedBase > originalBase + 0.01) {
+      if (round2(requestedBase) > originalBase) {
         return NextResponse.json(
           {
             error:
@@ -196,8 +206,12 @@ export async function POST(
           status: true,
           total: true,
           itbisAmount: true,
+          subtotalTaxable: true,
+          subtotalExempt: true,
           notes: true,
-          creditNotes: { select: { totalAmount: true } },
+          creditNotes: {
+            select: { totalAmount: true, amountWithoutItbis: true, itbisAmount: true },
+          },
         },
       });
 
@@ -211,20 +225,35 @@ export async function POST(
         );
       }
 
-      const alreadyCredited = round2(
-        freshInvoice.creditNotes.reduce((sum, cn) => sum + cn.totalAmount, 0)
+      // BUG-03: el tope acumulado mezclaba ITBIS con base. Antes se sumaba
+      // cn.totalAmount (base + ITBIS de notas dentro de 30 días) y se
+      // comparaba contra la base sin ITBIS pasados 30 días, bloqueando
+      // devoluciones parciales válidas. Ahora base se compara con base e
+      // ITBIS con ITBIS, por separado.
+      const freshOriginalBase = round2(
+        freshInvoice.subtotalTaxable + freshInvoice.subtotalExempt
+      );
+      const alreadyCreditedBase = round2(
+        freshInvoice.creditNotes.reduce(
+          (sum, cn) => sum + cn.amountWithoutItbis,
+          0
+        )
+      );
+      const alreadyCreditedItbis = round2(
+        freshInvoice.creditNotes.reduce((sum, cn) => sum + cn.itbisAmount, 0)
       );
 
-      // Pasados 30 días, solo se restituye el precio sin ITBIS: el tope acumulado es la base sin ITBIS.
-      const maxCreditable = within30Days
-        ? freshInvoice.total
-        : round2(freshInvoice.total - freshInvoice.itbisAmount);
-
-      if (alreadyCredited + totalAmount > maxCreditable + 0.01) {
+      if (round2(alreadyCreditedBase + amountWithoutItbis) > freshOriginalBase) {
         throw new Error(
-          within30Days
-            ? "EXCEEDS_TOTAL:La suma de las notas de crédito superaría el monto total de la factura original."
-            : "EXCEEDS_TOTAL:Pasados 30 días, la suma de las notas de crédito no puede superar la base sin ITBIS de la factura original."
+          "EXCEEDS_TOTAL:La suma de las notas de crédito superaría el subtotal sin ITBIS de la factura original."
+        );
+      }
+      if (
+        round2(alreadyCreditedItbis + itbisAmount) >
+        round2(freshInvoice.itbisAmount)
+      ) {
+        throw new Error(
+          "EXCEEDS_TOTAL:La suma de las notas de crédito superaría el ITBIS de la factura original."
         );
       }
 
@@ -301,7 +330,7 @@ export async function POST(
       if (
         modificationCode === 1 &&
         originalBase > 0 &&
-        amountWithoutItbis >= originalBase - 0.01 &&
+        amountWithoutItbis >= originalBase &&
         freshInvoice.status !== "ANULADA"
       ) {
         const noteLine = `[ANULADA CON NOTA DE CRÉDITO ${ncf}] ${reason}`;

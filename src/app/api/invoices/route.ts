@@ -13,7 +13,9 @@ import {
   COMPANY_INFO,
   formatCurrency,
   formatDOP,
+  getRdYear,
   parsePagination,
+  todayRdDateString,
   validateRncOrCedula,
 } from "@/lib/constants";
 import {
@@ -22,7 +24,10 @@ import {
   formatTravelersSummary,
   type ComputedQuoteTotals,
 } from "@/lib/quotes";
-import { validateQuoteItemsPayload } from "@/lib/quote-validation";
+import {
+  parseOptionalUtcDate,
+  validateQuoteItemsPayload,
+} from "@/lib/quote-validation";
 import {
   INVOICE_STATUSES,
   RFCE_THRESHOLD_DOP,
@@ -231,19 +236,41 @@ export async function POST(request: NextRequest) {
     const paymentType =
       body.paymentType === "CREDITO" ? "CREDITO" : "CONTADO";
 
+    // N-12: a crédito la fecha límite es obligatoria y no puede ser pasada
+    // (antes el servidor aceptaba CREDITO sin dueDate o con dueDate vencida;
+    // solo el formulario del cliente lo bloqueaba). Se usa el parser
+    // estricto, que además rechaza fechas inexistentes como 2026-02-30.
     let dueDate: Date | null = null;
-    if (
-      paymentType === "CREDITO" &&
-      typeof body.dueDate === "string" &&
-      body.dueDate.trim()
-    ) {
-      dueDate = new Date(body.dueDate.trim());
-      if (Number.isNaN(dueDate.getTime())) {
+    if (paymentType === "CREDITO") {
+      if (
+        typeof body.dueDate !== "string" ||
+        !body.dueDate.trim()
+      ) {
+        return NextResponse.json(
+          {
+            error:
+              "Para ventas a crédito debe indicar la fecha límite de pago.",
+          },
+          { status: 400 }
+        );
+      }
+      const dueRes = parseOptionalUtcDate(body.dueDate);
+      if (dueRes.error || !dueRes.date) {
         return NextResponse.json(
           { error: "La fecha límite de pago no es válida." },
           { status: 400 }
         );
       }
+      if (dueRes.date.toISOString().slice(0, 10) < todayRdDateString()) {
+        return NextResponse.json(
+          {
+            error:
+              "La fecha límite de pago no puede ser anterior a hoy.",
+          },
+          { status: 400 }
+        );
+      }
+      dueDate = dueRes.date;
     }
 
     // Partidas: si viene quoteId, usar siempre los ítems reales de la cotización (ignorar body.items)
@@ -274,6 +301,21 @@ export async function POST(request: NextRequest) {
           { status: 400 }
         );
       }
+      const hasCategoryPricing = body.items.some(
+        (item: Record<string, unknown>) =>
+          [item?.priceAdult, item?.priceChild, item?.priceInfant].some(
+            (v) => v !== null && v !== undefined && v !== ""
+          )
+      );
+      if (hasCategoryPricing) {
+        return NextResponse.json(
+          {
+            error:
+              "Las tarifas por categoría (adulto/niño/infante) solo se pueden facturar desde una cotización con viajeros; en factura manual use cantidad y precio unitario.",
+          },
+          { status: 400 }
+        );
+      }
       const itemsRes = validateQuoteItemsPayload(body.items);
       if (itemsRes.error || !itemsRes.items) {
         return NextResponse.json({ error: itemsRes.error }, { status: 400 });
@@ -282,6 +324,43 @@ export async function POST(request: NextRequest) {
     } else {
       return NextResponse.json(
         { error: "Debe agregar al menos una partida a la factura." },
+        { status: 400 }
+      );
+    }
+
+    if (totals.total <= 0) {
+      return NextResponse.json(
+        { error: "El total de la factura debe ser mayor que cero." },
+        { status: 400 }
+      );
+    }
+
+    if (
+      (ncfType === "B14" ||
+        ncfType === "E44" ||
+        ncfType === "B15" ||
+        ncfType === "E45") &&
+      (!cleanBuyerRnc || !rncCheck?.validFormat || !rncCheck?.validChecksum)
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            "Para emitir comprobantes especiales o gubernamentales (B14, E44, B15 o E45) el RNC o cédula del comprador es obligatorio y debe tener formato y dígito verificador válidos.",
+        },
+        { status: 400 }
+      );
+    }
+
+    if (
+      (ncfType === "B02" || ncfType === "E32") &&
+      totals.total >= RFCE_THRESHOLD_DOP &&
+      (!cleanBuyerRnc || !rncCheck?.validFormat || !rncCheck?.validChecksum)
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            "Para facturas de consumo (B02 o E32) iguales o superiores a DOP 250,000 el RNC o cédula del comprador es obligatorio y debe ser válido.",
+        },
         { status: 400 }
       );
     }
@@ -303,7 +382,7 @@ export async function POST(request: NextRequest) {
               `Generada desde cotización ${sourceQuote.quoteNumber} (${ncfType}`,
               quoteUsdMeta,
               quoteTravelersMeta,
-              "DEMO)",
+              "borrador, sin envío a DGII)",
             ]
               .filter(Boolean)
               .join(" · ")
@@ -348,7 +427,7 @@ export async function POST(request: NextRequest) {
         checkExpiry: true,
       });
 
-      const invoiceNumber = await generateNextInvoiceNumber(tx, now.getFullYear());
+      const invoiceNumber = await generateNextInvoiceNumber(tx, getRdYear(now));
       const isElectronic = series === "E";
       const isRfce = ncfType === "E32" && totals.total < RFCE_THRESHOLD_DOP;
       const status = isElectronic ? "BORRADOR" : "EMITIDA_LOCAL";
@@ -463,6 +542,13 @@ export async function POST(request: NextRequest) {
       { status: 201 }
     );
   } catch (err) {
+    // AUD-08: un JSON malformado es un 400 del cliente, no un 500.
+    if (err instanceof SyntaxError) {
+      return NextResponse.json(
+        { error: "El cuerpo de la solicitud no es un JSON válido." },
+        { status: 400 }
+      );
+    }
     const message = err instanceof Error ? err.message : "";
     if (message.startsWith("ALREADY_CONVERTED:")) {
       return NextResponse.json(

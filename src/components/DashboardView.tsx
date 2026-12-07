@@ -18,7 +18,7 @@ import {
   formatDateDO,
   formatDateTimeDO,
 } from "@/lib/constants";
-import { ACTIVITY_ACTION_BADGE, ACTIVITY_ACTION_LABELS } from "@/lib/activity";
+import { ACTIVITY_ACTION_BADGE, ACTIVITY_ACTION_LABELS } from "@/lib/activity-labels";
 import { QUOTE_STATUS_LABELS } from "@/lib/quotes";
 import { ProjectionSection } from "./ProjectionSection";
 
@@ -889,7 +889,7 @@ export function DashboardView({ user, summary }: DashboardViewProps) {
         {isAdmin && (
           <section className="card">
             <div className="card-header">
-              <h2 className="card-title">Comprobantes recientes (DEMO)</h2>
+              <h2 className="card-title">Comprobantes recientes (borradores)</h2>
               <Link href="/facturacion" className="btn btn-outline btn-sm">
                 Ir a Facturación
               </Link>

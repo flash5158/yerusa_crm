@@ -300,7 +300,7 @@ export function ReportsView({
                 {formatDOP(totalInvoicedDop)}
               </div>
               <div className="kpi-note">
-                {activeInvoices.length} comprobantes activos (DEMO)
+                {activeInvoices.length} comprobantes activos (borradores)
               </div>
             </div>
           )}
@@ -509,7 +509,7 @@ export function ReportsView({
         {isAdmin && (
           <section style={{ marginBottom: 18 }}>
             <div className="quote-doc-section-label">
-              3. Comprobantes fiscales DGII — DEMO ({scopedInvoices.length})
+              3. Comprobantes fiscales DGII — Borradores ({scopedInvoices.length})
             </div>
           <div className="table-wrap desktop-table-only">
           <table className="quote-doc-table">
@@ -607,7 +607,7 @@ export function ReportsView({
             <span className="tabular">{COMPANY_INFO.rncFormatted}</span> ·
             Reporte generado desde datos reales del sistema.
             {isAdmin &&
-              " Los e-CF serie E mostrados son borradores simulados sin envío real a la DGII."}
+              " Los e-CF serie E mostrados son borradores guardados, sin envío a la DGII."}
           </div>
         </footer>
       </article>

@@ -30,11 +30,28 @@ export async function POST(
       );
     }
 
-    if (url && !/^https?:\/\//i.test(url)) {
+    if (name.length > 200) {
       return NextResponse.json(
-        { error: "La URL del documento debe comenzar con http:// o https://." },
+        { error: "El nombre del documento no puede superar los 200 caracteres." },
         { status: 400 }
       );
+    }
+
+    // N-23: solo URLs https (no http sin cifrar ni cualquier esquema) y con
+    // tope de longitud; antes se aceptaba cualquier URL http(s) sin límite.
+    if (url) {
+      if (!/^https:\/\//i.test(url)) {
+        return NextResponse.json(
+          { error: "La URL del documento debe comenzar con https://." },
+          { status: 400 }
+        );
+      }
+      if (url.length > 2048) {
+        return NextResponse.json(
+          { error: "La URL del documento no puede superar los 2,048 caracteres." },
+          { status: 400 }
+        );
+      }
     }
 
     const document = await prisma.document.create({
@@ -56,7 +73,14 @@ export async function POST(
     });
 
     return NextResponse.json({ document }, { status: 201 });
-  } catch {
+  } catch (err) {
+    // AUD-08: un JSON malformado es un 400 del cliente, no un 500.
+    if (err instanceof SyntaxError) {
+      return NextResponse.json(
+        { error: "El cuerpo de la solicitud no es un JSON válido." },
+        { status: 400 }
+      );
+    }
     return NextResponse.json(
       { error: "No se pudo registrar el documento." },
       { status: 500 }

@@ -1,7 +1,7 @@
 // DATOS REALES DE LA EMPRESA — Yerusa Traveler's (30-nov-2026).
-// Nota: la emisión fiscal e-CF continúa en modo de demostración simulada hasta
-// completar los requisitos DGII pendientes (certificado .p12, certificación
-// como emisor, secuencias NCF autorizadas y clave OFV). Ver docs/datos-reales-vs-demo.md.
+// Nota: la emisión e-CF es un borrador sin envío a la DGII hasta completar
+// certificado .p12, certificación como emisor, secuencias NCF autorizadas y clave
+// OFV. Ver docs/datos-reales-vs-demo.md.
 export const COMPANY_INFO = {
   name: "Yerusa Traveler's",
   rnc: "133068372",
@@ -45,6 +45,28 @@ export const PIPELINE_STAGES = [
 ] as const;
 export type PipelineStage = (typeof PIPELINE_STAGES)[number];
 
+/**
+ * Máquina de estados del túnel (N-03). CERRADO es casi terminal: solo puede
+ * pasar a PERDIDO (venta cancelada). PERDIDO es terminal salvo reactivación
+ * a SOSPECHOSO o DENTRO; nunca puede saltar directo a CERRADO.
+ * El resto de etapas permite avanzar, retroceder y descartar.
+ */
+export const STAGE_TRANSITIONS: Record<PipelineStage, readonly PipelineStage[]> = {
+  SOSPECHOSO: ["DENTRO", "CONTRATO_ENVIADO", "CERRADO", "PERDIDO"],
+  DENTRO: ["SOSPECHOSO", "CONTRATO_ENVIADO", "CERRADO", "PERDIDO"],
+  CONTRATO_ENVIADO: ["SOSPECHOSO", "DENTRO", "CERRADO", "PERDIDO"],
+  CERRADO: ["PERDIDO"],
+  PERDIDO: ["SOSPECHOSO", "DENTRO"],
+};
+
+export function isAllowedStageTransition(
+  from: PipelineStage,
+  to: PipelineStage
+): boolean {
+  if (from === to) return true;
+  return STAGE_TRANSITIONS[from].includes(to);
+}
+
 export const STAGE_LABELS: Record<PipelineStage, string> = {
   SOSPECHOSO: "Nuevo contacto",
   PERDIDO: "Descartado",
@@ -69,6 +91,27 @@ export const QUOTE_STATUSES = [
   "VENCIDA",
 ] as const;
 export type QuoteStatus = (typeof QUOTE_STATUSES)[number];
+
+/**
+ * Máquina de estados de cotización (N-02). ACEPTADA es terminal (solo se
+ * sale de ella anulando la factura vinculada, no por cambio de estado).
+ * RECHAZADA y VENCIDA solo pueden reabrirse como BORRADOR.
+ */
+export const QUOTE_STATUS_TRANSITIONS: Record<QuoteStatus, readonly QuoteStatus[]> = {
+  BORRADOR: ["ENVIADA", "RECHAZADA", "VENCIDA"],
+  ENVIADA: ["BORRADOR", "ACEPTADA", "RECHAZADA", "VENCIDA"],
+  ACEPTADA: [],
+  RECHAZADA: ["BORRADOR"],
+  VENCIDA: ["BORRADOR"],
+};
+
+export function isAllowedQuoteStatusTransition(
+  from: QuoteStatus,
+  to: QuoteStatus
+): boolean {
+  if (from === to) return true;
+  return QUOTE_STATUS_TRANSITIONS[from].includes(to);
+}
 
 export const TAX_TREATMENTS = ["GRAVADO_18", "EXENTO"] as const;
 export type TaxTreatment = (typeof TAX_TREATMENTS)[number];
@@ -169,6 +212,7 @@ export function formatDateDO(date: Date | string): string {
     day: "2-digit",
     month: "2-digit",
     year: "numeric",
+    timeZone: RD_TIME_ZONE,
   }).format(d);
 }
 
@@ -180,6 +224,7 @@ export function formatDateTimeDO(date: Date | string): string {
     year: "numeric",
     hour: "2-digit",
     minute: "2-digit",
+    timeZone: RD_TIME_ZONE,
   }).format(d);
 }
 
@@ -274,4 +319,75 @@ export function parsePagination(
       ? Math.min(maxLimit, rawLimit)
       : defaultLimit;
   return { page, limit, skip: (page - 1) * limit };
+}
+
+// ---------------------------------------------------------------------------
+// Zona horaria de República Dominicana (America/Santo_Domingo, UTC-4 fijo,
+// sin horario de verano). Toda fecha "de negocio" (año de numeración,
+// cortes mensuales, "hoy") se calcula aquí, nunca en la TZ del servidor.
+// ---------------------------------------------------------------------------
+
+export const RD_TIME_ZONE = "America/Santo_Domingo";
+
+const rdDatePartsFormatter = new Intl.DateTimeFormat("en-US", {
+  timeZone: RD_TIME_ZONE,
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
+export function getRdDateParts(date: Date): {
+  year: number;
+  month: number;
+  day: number;
+} {
+  const parts = rdDatePartsFormatter.formatToParts(date);
+  const get = (type: string) =>
+    Number(parts.find((p) => p.type === type)?.value ?? 0);
+  return { year: get("year"), month: get("month"), day: get("day") };
+}
+
+export function getRdYear(date: Date): number {
+  return getRdDateParts(date).year;
+}
+
+/** Fecha "hoy" en RD como YYYY-MM-DD. */
+export function todayRdDateString(date: Date = new Date()): string {
+  const { year, month, day } = getRdDateParts(date);
+  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+/**
+ * Medianoche de un día RD expresada en UTC. RD es UTC-4 todo el año, así
+ * que las 00:00 RD son siempre las 04:00 UTC.
+ */
+export function rdMidnightUtc(year: number, month: number, day: number): Date {
+  return new Date(Date.UTC(year, month - 1, day, 4, 0, 0, 0));
+}
+
+/**
+ * Valida que una cadena YYYY-MM-DD sea una fecha de calendario real
+ * (N-04): "2026-02-30" no existe; `new Date()` la convertiría en 2026-03-02
+ * sin avisar. Devuelve false si el día no existe en ese mes/año.
+ */
+export function isValidCalendarDateString(dateStr: string): boolean {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr.trim());
+  if (!m) return false;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  if (month < 1 || month > 12 || day < 1) return false;
+  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  return day <= daysInMonth;
+}
+
+/** Extrae el prefijo YYYY-MM-DD inicial de una cadena, si lo tiene. */
+export function leadingCalendarDate(value: string): string | null {
+  const m = /^(\d{4}-\d{2}-\d{2})/.exec(value.trim());
+  return m ? m[1] : null;
+}
+
+/** Validación de formato de email para clientes (N-06). */
+export function isValidEmail(value: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(value.trim());
 }

@@ -1,10 +1,11 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { NCF_TYPES, formatDateDO } from "@/lib/constants";
 import { isNeverExpiringNcfType } from "@/lib/invoices";
+import { redirectToLoginIfUnauthorized } from "@/lib/client-api";
 
 export interface SequenceRow {
   id: string;
@@ -61,6 +62,22 @@ export function SequencesManager({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pageError, setPageError] = useState<string | null>(null);
+  const [busySeqId, setBusySeqId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<SequenceRow | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!deleteTarget) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape" && !deleteBusy) {
+        setDeleteTarget(null);
+        setDeleteError(null);
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [deleteTarget, deleteBusy]);
 
   const neverExpiresSelected = isNeverExpiringNcfType(ncfType);
 
@@ -86,9 +103,12 @@ export function SequencesManager({
 
   async function reloadSequences() {
     const res = await fetch("/api/sequences");
-    if (!res.ok) return;
-    const data = await res.json();
-    if (!Array.isArray(data.sequences)) return;
+    if (!res.ok) {
+      redirectToLoginIfUnauthorized(res, router);
+      return;
+    }
+    const data = await res.json().catch(() => null);
+    if (!data || !Array.isArray(data.sequences)) return;
     setSequences(
       data.sequences.map(
         (s: {
@@ -187,7 +207,11 @@ export function SequencesManager({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
-      const data = await res.json();
+      if (redirectToLoginIfUnauthorized(res, router)) {
+        setSaving(false);
+        return;
+      }
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setError(data.error || "No se pudo guardar la secuencia.");
         setSaving(false);
@@ -204,6 +228,8 @@ export function SequencesManager({
   }
 
   async function handleToggleActive(seq: SequenceRow) {
+    if (busySeqId) return;
+    setBusySeqId(seq.id);
     setPageError(null);
     try {
       const res = await fetch(`/api/sequences/${seq.id}`, {
@@ -211,6 +237,7 @@ export function SequencesManager({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ active: !seq.active }),
       });
+      if (redirectToLoginIfUnauthorized(res, router)) return;
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
         setPageError(
@@ -221,25 +248,44 @@ export function SequencesManager({
       await reloadSequences();
     } catch {
       setPageError("Error de conexión al actualizar la secuencia.");
+    } finally {
+      setBusySeqId(null);
     }
   }
 
-  async function handleDelete(seq: SequenceRow) {
+  function openDeleteModal(seq: SequenceRow) {
+    setDeleteError(null);
+    setDeleteTarget(seq);
+  }
+
+  async function confirmDelete() {
+    if (!deleteTarget || deleteBusy) return;
+    const seq = deleteTarget;
+    setDeleteBusy(true);
     setPageError(null);
-    if (
-      !window.confirm(
-        `¿Eliminar la secuencia ${seq.ncfType} (${seq.rangeStart}–${seq.rangeEnd})?`
-      )
-    ) {
-      return;
+    setDeleteError(null);
+    try {
+      const res = await fetch(`/api/sequences/${seq.id}`, {
+        method: "DELETE",
+      });
+      if (redirectToLoginIfUnauthorized(res, router)) return;
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        const msg = data.error || "No se pudo eliminar la secuencia.";
+        setDeleteError(msg);
+        setPageError(msg);
+        return;
+      }
+      setDeleteTarget(null);
+      setDeleteError(null);
+      await reloadSequences();
+    } catch {
+      const msg = "Error de conexión al eliminar la secuencia.";
+      setDeleteError(msg);
+      setPageError(msg);
+    } finally {
+      setDeleteBusy(false);
     }
-    const res = await fetch(`/api/sequences/${seq.id}`, { method: "DELETE" });
-    const data = await res.json();
-    if (!res.ok) {
-      setPageError(data.error || "No se pudo eliminar la secuencia.");
-      return;
-    }
-    await reloadSequences();
   }
 
   return (
@@ -254,7 +300,7 @@ export function SequencesManager({
 
       <div className="page-header">
         <div>
-          <div className="page-eyebrow">Control de rangos DGII · DEMO</div>
+          <div className="page-eyebrow">Control de rangos DGII · Borradores (sin envío a DGII)</div>
           <h1 className="page-title">Secuencias NCF y e-NCF</h1>
           <p className="page-subtitle">
             Administración de rangos autorizados por tipo de comprobante, alertas
@@ -341,8 +387,10 @@ export function SequencesManager({
                 <tr>
                   <td colSpan={isAdmin ? 8 : 7} className="empty-table-cell">
                     Todavía no hay rangos NCF configurados. Registra un lote
-                    autorizado en la Oficina Virtual o crea una secuencia de
-                    demostración con «+ Nueva secuencia».
+                    autorizado en la Oficina Virtual o cree una secuencia de
+                    borrador con «+ Nueva secuencia». Las secuencias creadas aquí
+                    solo sirven para borradores: para facturar de verdad hacen
+                    falta secuencias NCF reales autorizadas por la DGII.
                   </td>
                 </tr>
               ) : (
@@ -443,15 +491,20 @@ export function SequencesManager({
                             <button
                               type="button"
                               className="btn btn-outline btn-sm"
+                              disabled={busySeqId === seq.id}
                               onClick={() => handleToggleActive(seq)}
                             >
-                              {seq.active ? "Desactivar" : "Activar"}
+                              {busySeqId === seq.id
+                                ? "Guardando..."
+                                : seq.active
+                                  ? "Desactivar"
+                                  : "Activar"}
                             </button>
                             {seq.invoicesCount + seq.creditNotesCount === 0 && (
                               <button
                                 type="button"
                                 className="btn-link-muted"
-                                onClick={() => handleDelete(seq)}
+                                onClick={() => openDeleteModal(seq)}
                               >
                                 Eliminar
                               </button>
@@ -471,8 +524,10 @@ export function SequencesManager({
           {sequences.length === 0 ? (
             <div className="empty-table-cell">
               Todavía no hay rangos NCF configurados. Registra un lote
-              autorizado en la Oficina Virtual o crea una secuencia de
-              demostración con «+ Nueva secuencia».
+              autorizado en la Oficina Virtual o cree una secuencia de
+              borrador con «+ Nueva secuencia». Las secuencias creadas aquí solo
+              sirven para borradores: para facturar de verdad hacen falta
+              secuencias NCF reales autorizadas por la DGII.
             </div>
           ) : (
             <div className="mobile-card-list">
@@ -559,15 +614,20 @@ export function SequencesManager({
                         <button
                           type="button"
                           className="btn btn-outline btn-sm"
+                          disabled={busySeqId === seq.id}
                           onClick={() => handleToggleActive(seq)}
                         >
-                          {seq.active ? "Desactivar" : "Activar"}
+                          {busySeqId === seq.id
+                            ? "Guardando..."
+                            : seq.active
+                              ? "Desactivar"
+                              : "Activar"}
                         </button>
                         {seq.invoicesCount + seq.creditNotesCount === 0 && (
                           <button
                             type="button"
                             className="btn btn-outline btn-sm"
-                            onClick={() => handleDelete(seq)}
+                            onClick={() => openDeleteModal(seq)}
                           >
                             Eliminar
                           </button>
@@ -666,7 +726,7 @@ export function SequencesManager({
                   id="seq-desc"
                   type="text"
                   className="field-input"
-                  placeholder="Ej.: Lote autorizado e-CF Crédito Fiscal (DEMO)"
+                  placeholder="Ej.: Borrador e-CF Crédito Fiscal"
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
                 />
@@ -780,6 +840,82 @@ export function SequencesManager({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {deleteTarget && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="seq-delete-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !deleteBusy) {
+              setDeleteTarget(null);
+              setDeleteError(null);
+            }
+          }}
+        >
+          <div className="modal-card">
+            <div className="modal-header">
+              <div>
+                <div className="page-eyebrow">Confirmar eliminación</div>
+                <h2 id="seq-delete-title" className="modal-title">
+                  Eliminar secuencia
+                </h2>
+              </div>
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                onClick={() => {
+                  setDeleteTarget(null);
+                  setDeleteError(null);
+                }}
+                disabled={deleteBusy}
+              >
+                Cancelar
+              </button>
+            </div>
+
+            <div className="modal-body">
+              <p className="modal-lead">
+                ¿Eliminar la secuencia{" "}
+                <strong>
+                  {deleteTarget.ncfType} ({deleteTarget.rangeStart}–
+                  {deleteTarget.rangeEnd})
+                </strong>
+                ? Esta acción no se puede deshacer.
+              </p>
+
+              {deleteError && (
+                <div className="error-box" style={{ marginBottom: 14 }}>
+                  {deleteError}
+                </div>
+              )}
+
+              <div className="modal-actions">
+                <button
+                  type="button"
+                  className="btn btn-outline"
+                  onClick={() => {
+                    setDeleteTarget(null);
+                    setDeleteError(null);
+                  }}
+                  disabled={deleteBusy}
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-danger"
+                  onClick={confirmDelete}
+                  disabled={deleteBusy}
+                >
+                  {deleteBusy ? "Eliminando..." : "Eliminar"}
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}

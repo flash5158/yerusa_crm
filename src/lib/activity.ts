@@ -1,5 +1,10 @@
+import "server-only";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "./db";
+export {
+  ACTIVITY_ACTION_LABELS,
+  ACTIVITY_ACTION_BADGE,
+} from "./activity-labels";
 
 export type ActivityAction =
   | "STAGE_CHANGED"
@@ -23,6 +28,7 @@ export type ActivityAction =
   | "CREDIT_NOTE_CREATED"
   | "SEQUENCE_CREATED"
   | "SEQUENCE_UPDATED"
+  | "SEQUENCE_DELETED"
   | "USER_CREATED"
   | "USER_UPDATED"
   | "USER_STATUS_CHANGED"
@@ -44,72 +50,6 @@ export type ActivityEntityType =
   | "USER"
   | "SETTING"
   | "MONEY_MOVEMENT";
-
-export const ACTIVITY_ACTION_LABELS: Record<string, string> = {
-  STAGE_CHANGED: "Cambio de etapa",
-  CLIENT_CREATED: "Cliente registrado",
-  CLIENT_UPDATED: "Ficha actualizada",
-  CLIENT_DELETED: "Cliente eliminado",
-  NOTE_UPDATED: "Bitácora y notas",
-  FOLLOWUP_CREATED: "Seguimiento agendado",
-  FOLLOWUP_COMPLETED: "Seguimiento completado",
-  FOLLOWUP_REOPENED: "Seguimiento reabierto",
-  FOLLOWUP_DELETED: "Seguimiento eliminado",
-  DOCUMENT_ADDED: "Documento agregado",
-  DOCUMENT_DELETED: "Documento eliminado",
-  QUOTE_CREATED: "Cotización creada",
-  QUOTE_UPDATED: "Cotización actualizada",
-  QUOTE_DELETED: "Cotización eliminada",
-  QUOTE_CONVERTED: "Cotización convertida",
-  INVOICE_CREATED: "Factura emitida",
-  INVOICE_SIMULATED: "Envío e-CF simulado",
-  INVOICE_VOIDED: "Factura anulada",
-  CREDIT_NOTE_CREATED: "Nota de crédito emitida",
-  SEQUENCE_CREATED: "Secuencia NCF creada",
-  SEQUENCE_UPDATED: "Secuencia NCF actualizada",
-  USER_CREATED: "Usuario creado",
-  USER_UPDATED: "Usuario editado",
-  USER_STATUS_CHANGED: "Estado de usuario",
-  USER_PASSWORD_RESET: "Contraseña restablecida",
-  CLIENTS_REASSIGNED: "Reasignación de cartera",
-  SETTINGS_UPDATED: "Configuración actualizada",
-  ACCOUNTING_CREATED: "Movimiento contable registrado",
-  ACCOUNTING_UPDATED: "Movimiento contable actualizado",
-  ACCOUNTING_DELETED: "Movimiento contable eliminado",
-};
-
-export const ACTIVITY_ACTION_BADGE: Record<string, string> = {
-  STAGE_CHANGED: "badge-gold",
-  CLIENT_CREATED: "badge-info",
-  CLIENT_UPDATED: "badge-info",
-  CLIENT_DELETED: "badge-danger",
-  NOTE_UPDATED: "badge-info",
-  FOLLOWUP_CREATED: "badge-gold",
-  FOLLOWUP_COMPLETED: "badge-ok",
-  FOLLOWUP_REOPENED: "badge-warn",
-  FOLLOWUP_DELETED: "badge-warn",
-  DOCUMENT_ADDED: "badge-info",
-  DOCUMENT_DELETED: "badge-warn",
-  QUOTE_CREATED: "badge-info",
-  QUOTE_UPDATED: "badge-info",
-  QUOTE_DELETED: "badge-warn",
-  QUOTE_CONVERTED: "badge-ok",
-  INVOICE_CREATED: "badge-ok",
-  INVOICE_SIMULATED: "badge-gold",
-  INVOICE_VOIDED: "badge-danger",
-  CREDIT_NOTE_CREATED: "badge-warn",
-  SEQUENCE_CREATED: "badge-info",
-  SEQUENCE_UPDATED: "badge-info",
-  USER_CREATED: "badge-ok",
-  USER_UPDATED: "badge-info",
-  USER_STATUS_CHANGED: "badge-warn",
-  USER_PASSWORD_RESET: "badge-warn",
-  CLIENTS_REASSIGNED: "badge-gold",
-  SETTINGS_UPDATED: "badge-info",
-  ACCOUNTING_CREATED: "badge-ok",
-  ACCOUNTING_UPDATED: "badge-info",
-  ACCOUNTING_DELETED: "badge-danger",
-};
 
 interface RecordActivityInput {
   actorId: string;

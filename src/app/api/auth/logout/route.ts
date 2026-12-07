@@ -6,10 +6,19 @@ export async function POST(request: NextRequest) {
   const token = request.cookies.get(SESSION_COOKIE_NAME)?.value;
   const payload = await verifySessionToken(token);
   if (payload?.userId) {
-    await prisma.user.updateMany({
+    // SEC-06: solo se revocan las sesiones si la cookie aún es la vigente
+    // (payload.ver coincide con tokenVersion). Una cookie ya revocada no
+    // puede invalidar las sesiones nuevas del usuario.
+    const dbUser = await prisma.user.findUnique({
       where: { id: payload.userId },
-      data: { tokenVersion: { increment: 1 } },
+      select: { tokenVersion: true },
     });
+    if (dbUser && payload.ver === dbUser.tokenVersion) {
+      await prisma.user.updateMany({
+        where: { id: payload.userId, tokenVersion: payload.ver },
+        data: { tokenVersion: { increment: 1 } },
+      });
+    }
   }
 
   const forwardedProto = request.headers.get("x-forwarded-proto");

@@ -14,6 +14,8 @@ export async function GET(request: NextRequest) {
 
   const encoder = new TextEncoder();
 
+  let cleanup = () => {};
+
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
       let closed = false;
@@ -23,6 +25,7 @@ export async function GET(request: NextRequest) {
         try {
           controller.enqueue(encoder.encode(chunk));
         } catch {
+          cleanup();
           closed = true;
         }
       };
@@ -51,7 +54,7 @@ export async function GET(request: NextRequest) {
         safeEnqueue(": ping\n\n");
       }, 25000);
 
-      const cleanup = () => {
+      cleanup = () => {
         if (closed) return;
         closed = true;
         clearInterval(heartbeat);
@@ -64,6 +67,9 @@ export async function GET(request: NextRequest) {
       };
 
       request.signal.addEventListener("abort", cleanup);
+    },
+    cancel() {
+      cleanup();
     },
   });
 

@@ -153,8 +153,8 @@ export default function LoginPage() {
           <strong>{COMPANY_INFO.name}</strong> · RNC{" "}
           <span className="tabular">{COMPANY_INFO.rncFormatted}</span> ·{" "}
           {COMPANY_INFO.address} · Tel.: {COMPANY_INFO.phone} ·{" "}
-          {COMPANY_INFO.websiteHost}. Entorno DEMO: los comprobantes electrónicos
-          generados son borradores simulados y no se transmiten a la DGII.
+          {COMPANY_INFO.websiteHost}. Borradores sin envío a DGII: los comprobantes electrónicos
+          generados son borradores y no se transmiten a la DGII.
         </div>
       </section>
 

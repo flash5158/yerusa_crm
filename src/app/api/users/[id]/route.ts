@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { prisma } from "@/lib/db";
+import { prisma, runSerializableTransaction } from "@/lib/db";
 import { requireApiAuth } from "@/lib/auth";
 import { recordActivity } from "@/lib/activity";
 import { USER_ROLES } from "@/lib/constants";
@@ -122,47 +122,67 @@ export async function PATCH(
       );
     }
 
-    if (existing.role === "ADMIN" && existing.active && (role !== "ADMIN" || !active)) {
-      const otherActiveAdmins = await prisma.user.count({
-        where: {
-          role: "ADMIN",
-          active: true,
-          id: { not: existing.id },
-        },
+    // N-22: sellerCode sin unicidad en base de datos (requeriría migración):
+    // el servidor rechaza duplicados con 409. Queda una ventana de carrera
+    // mínima; la unicidad real exige un índice único en una migración futura.
+    if (sellerCode) {
+      const dupCode = await prisma.user.findFirst({
+        where: { sellerCode, id: { not: existing.id } },
+        select: { id: true, name: true },
       });
-      if (otherActiveAdmins === 0) {
+      if (dupCode) {
         return NextResponse.json(
           {
-            error:
-              "Debe quedar al menos un administrador activo en el sistema.",
+            error: `El código de vendedor "${sellerCode}" ya lo usa ${dupCode.name}.`,
           },
-          { status: 400 }
+          { status: 409 }
         );
       }
     }
 
     const shouldRevokeSessions = role !== existing.role || !active;
 
-    const updated = await prisma.user.update({
-      where: { id: existing.id },
-      data: {
-        name,
-        email,
-        role,
-        sellerCode,
-        active,
-        ...(shouldRevokeSessions ? { tokenVersion: { increment: 1 } } : {}),
-      },
-      select: {
-        id: true,
-        name: true,
-        email: true,
-        role: true,
-        sellerCode: true,
-        active: true,
-        createdAt: true,
-        updatedAt: true,
-      },
+    // N-22: la degradación del último admin se ejecuta dentro de la misma
+    // transacción serializable que re-comprueba el conteo, para que el
+    // conteo y la escritura sean atómicos ante concurrencia.
+    const updated = await runSerializableTransaction(async (tx) => {
+      if (
+        existing.role === "ADMIN" &&
+        existing.active &&
+        (role !== "ADMIN" || !active)
+      ) {
+        const otherActiveAdmins = await tx.user.count({
+          where: {
+            role: "ADMIN",
+            active: true,
+            id: { not: existing.id },
+          },
+        });
+        if (otherActiveAdmins === 0) {
+          throw new Error("LAST_ADMIN");
+        }
+      }
+      return tx.user.update({
+        where: { id: existing.id },
+        data: {
+          name,
+          email,
+          role,
+          sellerCode,
+          active,
+          ...(shouldRevokeSessions ? { tokenVersion: { increment: 1 } } : {}),
+        },
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          role: true,
+          sellerCode: true,
+          active: true,
+          createdAt: true,
+          updatedAt: true,
+        },
+      });
     });
 
     if (active !== existing.active) {
@@ -184,7 +204,23 @@ export async function PATCH(
     }
 
     return NextResponse.json({ user: updated });
-  } catch {
+  } catch (err) {
+    // AUD-08: un JSON malformado es un 400 del cliente, no un 500.
+    if (err instanceof SyntaxError) {
+      return NextResponse.json(
+        { error: "El cuerpo de la solicitud no es un JSON válido." },
+        { status: 400 }
+      );
+    }
+    if (err instanceof Error && err.message === "LAST_ADMIN") {
+      return NextResponse.json(
+        {
+          error:
+            "Debe quedar al menos un administrador activo en el sistema.",
+        },
+        { status: 400 }
+      );
+    }
     return NextResponse.json(
       { error: "No se pudo actualizar el usuario." },
       { status: 500 }

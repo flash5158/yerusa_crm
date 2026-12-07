@@ -17,6 +17,7 @@ import {
   formatDOP,
   formatDateDO,
   round2,
+  todayRdDateString,
 } from "@/lib/constants";
 import { BRAND_LOGO } from "@/lib/brand";
 import {
@@ -419,7 +420,7 @@ export function QuoteDetailView({
     setError(null);
     setSuccessMsg(null);
 
-    const todayStr = new Date().toISOString().slice(0, 10);
+    const todayStr = todayRdDateString(); // N-10: "hoy" en hora RD, no en UTC.
     const issueDateStr = toDateInput(quote.issueDate);
 
     if (editValidUntil && issueDateStr && editValidUntil < issueDateStr) {
@@ -513,7 +514,7 @@ export function QuoteDetailView({
     setConvertError(null);
     setError(null);
 
-    const todayStr = new Date().toISOString().slice(0, 10);
+    const todayStr = todayRdDateString(); // N-10: "hoy" en hora RD, no en UTC.
     if (paymentType === "CREDITO" && dueDate && dueDate < todayStr) {
       setConvertError(
         "La fecha de vencimiento de pago no puede ser anterior a la fecha de emisión."
@@ -549,7 +550,7 @@ export function QuoteDetailView({
       setConverting(false);
       setConvertOpen(false);
       setSuccessMsg(
-        `Factura ${data.invoice.invoiceNumber} (${data.invoice.ncf}) generada correctamente en modo DEMO.`
+        `Borrador de factura ${data.invoice.invoiceNumber} (${data.invoice.ncf}) guardado (sin envío a DGII).`
       );
       await refreshQuote();
     } catch {
@@ -728,7 +729,7 @@ export function QuoteDetailView({
         {activeInvoice && (
           <div className="alert-banner" role="status">
             <div>
-              <strong>Convertida a comprobante fiscal (DEMO):</strong>{" "}
+              <strong>Convertida a borrador de comprobante fiscal (sin envío a DGII):</strong>{" "}
               {activeInvoice.invoiceNumber} ·{" "}
               <span className="tabular">{activeInvoice.ncf}</span> (
               {activeInvoice.ncfType}
@@ -1481,7 +1482,7 @@ export function QuoteDetailView({
           <div className="modal-card">
             <div className="modal-header">
               <div>
-                <div className="page-eyebrow">Facturación DGII (DEMO)</div>
+                <div className="page-eyebrow">Facturación DGII (borrador)</div>
                 <h2 id="convert-modal-title" className="modal-title">
                   Convertir cotización a factura
                 </h2>
@@ -1498,7 +1499,7 @@ export function QuoteDetailView({
 
             <form onSubmit={handleConvertToInvoice} className="modal-body">
               <p className="modal-lead">
-                Se emitirá un comprobante en modo DEMO en pesos dominicanos (DOP) a
+                Se guardará un borrador de comprobante en pesos dominicanos (DOP), sin envío a la DGII, a
                 nombre de <strong>{quote.client.name}</strong> por un total de{" "}
                 <strong className="tabular">
                   {formatDOP(effectiveDopTotal)}
@@ -1559,10 +1560,10 @@ export function QuoteDetailView({
                     />
                     <div>
                       <div className="radio-card-title">
-                        E32 · Factura de Consumo Electrónica (e-CF DEMO)
+                        E32 · Factura de Consumo Electrónica (e-CF — borrador)
                       </div>
                       <div className="radio-card-sub">
-                        e-NCF de 13 caracteres con XML v1.0 simulado (Borrador e-CF).
+                        e-NCF de 13 caracteres con XML v1.0 de borrador.
                         {effectiveDopTotal < 250000
                           ? " Aplica ruta RFCE (< DOP 250,000)."
                           : " Monto >= DOP 250,000."}
@@ -1636,7 +1637,7 @@ export function QuoteDetailView({
                   className="btn btn-primary"
                   disabled={converting}
                 >
-                  {converting ? "Generando factura..." : `Emitir ${ncfType} (DEMO)`}
+                  {converting ? "Generando factura..." : `Guardar borrador ${ncfType} (sin envío a DGII)`}
                 </button>
               </div>
             </form>

@@ -15,6 +15,16 @@ export async function POST(request: Request) {
   const { user, error } = await requireApiAuth();
   if (error || !user) return error!;
 
+  // SEC-07: rechazar cuerpos enormes antes de leerlos en memoria. 3 MB
+  // cubre una foto de 2 MB en base64 (~2,7 MB) más el envoltorio JSON.
+  const contentLength = Number(request.headers.get("content-length"));
+  if (Number.isFinite(contentLength) && contentLength > 3 * 1024 * 1024) {
+    return NextResponse.json(
+      { error: "La foto supera el límite máximo de 2 MB." },
+      { status: 413 }
+    );
+  }
+
   const contentType = request.headers.get("content-type") ?? "";
 
   if (contentType.includes("multipart/form-data")) {

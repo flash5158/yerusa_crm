@@ -1,4 +1,4 @@
-import { round2 } from "./constants";
+import { isValidCalendarDateString, leadingCalendarDate, round2 } from "./constants";
 
 export const MOVEMENT_TYPES = ["INGRESO", "GASTO"] as const;
 export type MovementType = (typeof MOVEMENT_TYPES)[number];
@@ -152,11 +152,15 @@ export function formatMonthLabelES(monthKey: string): string {
 
 /**
  * Parsea una fecha YYYY-MM-DD o ISO a las 12:00:00 UTC para evitar saltos de día.
+ * N-04: una fecha inexistente ("2026-02-30") se rechaza (null) en vez de
+ * convertirse silenciosamente en 2026-03-02.
  */
 export function parseMovementDateInput(val: unknown): Date | null {
   if (typeof val !== "string") return null;
   const trimmed = val.trim();
   if (!trimmed) return null;
+  const leading = leadingCalendarDate(trimmed);
+  if (leading && !isValidCalendarDateString(leading)) return null;
   if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
     const parsed = new Date(`${trimmed}T12:00:00.000Z`);
     return Number.isNaN(parsed.getTime()) ? null : parsed;
@@ -226,7 +230,9 @@ export function parseMovementPayload(
 
   const rawAmount =
     body.amount !== undefined ? Number(body.amount) : fallback?.amount ?? NaN;
-  if (!Number.isFinite(rawAmount) || rawAmount <= 0) {
+  // N-05: validar DESPUÉS de redondear: 0.001 es > 0 pero round2 lo deja en
+  // 0.00 y antes se guardaba como movimiento de DOP 0.00.
+  if (!Number.isFinite(rawAmount) || round2(rawAmount) <= 0) {
     return {
       data: null,
       error: "El monto debe ser un número mayor que cero.",

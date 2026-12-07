@@ -1,5 +1,6 @@
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
+import { Prisma } from "@prisma/client";
 import { prisma } from "./db";
 import type { SessionUser } from "./auth";
 import { SESSION_COOKIE_NAME, verifySessionToken } from "./session";
@@ -56,6 +57,35 @@ export interface ChatMessageItem {
 export function normalizeChatMessageType(raw: string | null | undefined): ChatMessageType {
   if (raw === "FOTO" || raw === "COTIZACION") return raw;
   return "TEXTO";
+}
+
+// N-13: límite de envío de mensajes de chat por usuario (ventana deslizante
+// en memoria: 20 mensajes por minuto). El despliegue real es una sola
+// instancia persistente (Railway), así que el contador en memoria cubre el
+// caso real; si algún día hay varias instancias, habría que moverlo a la
+// base de datos o a un almacén compartido.
+const CHAT_RATE_LIMIT_WINDOW_MS = 60_000;
+const CHAT_RATE_LIMIT_MAX = 20;
+const chatMessageTimestamps = new Map<string, number[]>();
+
+export function checkChatMessageRateLimit(userId: string):
+  | { allowed: true; retryAfterSeconds?: never }
+  | { allowed: false; retryAfterSeconds: number } {
+  const now = Date.now();
+  const recent = (chatMessageTimestamps.get(userId) ?? []).filter(
+    (t) => now - t < CHAT_RATE_LIMIT_WINDOW_MS
+  );
+  if (recent.length >= CHAT_RATE_LIMIT_MAX) {
+    const retryAfterSeconds = Math.max(
+      1,
+      Math.ceil((recent[0] + CHAT_RATE_LIMIT_WINDOW_MS - now) / 1000)
+    );
+    chatMessageTimestamps.set(userId, recent);
+    return { allowed: false, retryAfterSeconds };
+  }
+  recent.push(now);
+  chatMessageTimestamps.set(userId, recent);
+  return { allowed: true };
 }
 
 export interface RawChatMessageRow {
@@ -214,12 +244,22 @@ export async function ensureChatThreads() {
   });
 
   if (!groupThread) {
-    groupThread = await prisma.chatThread.create({
-      data: {
-        type: "GRUPAL",
-        title: "Equipo (grupal)",
-      },
-    });
+    // N-08: dos peticiones concurrentes llegaban aquí a la vez y creaban dos
+    // hilos GRUPAL (el @@unique([adminId, sellerId]) no protege el grupal:
+    // ambos campos son NULL). Como el DIRECTO, reintentar leyendo de nuevo.
+    try {
+      groupThread = await prisma.chatThread.create({
+        data: {
+          type: "GRUPAL",
+          title: "Equipo (grupal)",
+        },
+      });
+    } catch {
+      // Creado concurrentemente por otra petición; no se crea en seed.
+      groupThread = await prisma.chatThread.findFirst({
+        where: { type: "GRUPAL" },
+      });
+    }
   }
 
   const primaryAdmin = await prisma.user.findFirst({
@@ -234,28 +274,33 @@ export async function ensureChatThreads() {
       select: { id: true },
     });
 
-    for (const seller of activeSellers) {
-      const existing = await prisma.chatThread.findFirst({
-        where: {
+    const existingDirectThreads = await prisma.chatThread.findMany({
+      where: {
+        type: "DIRECTO",
+        adminId: primaryAdmin.id,
+      },
+      select: { sellerId: true },
+    });
+
+    const existingSellerIds = new Set(
+      existingDirectThreads
+        .map((t) => t.sellerId)
+        .filter((id): id is string => Boolean(id))
+    );
+
+    const missingSellers = activeSellers.filter(
+      (seller) => !existingSellerIds.has(seller.id)
+    );
+
+    if (missingSellers.length > 0) {
+      await prisma.chatThread.createMany({
+        data: missingSellers.map((seller) => ({
           type: "DIRECTO",
           adminId: primaryAdmin.id,
           sellerId: seller.id,
-        },
-        select: { id: true },
+        })),
+        skipDuplicates: true,
       });
-      if (!existing) {
-        try {
-          await prisma.chatThread.create({
-            data: {
-              type: "DIRECTO",
-              adminId: primaryAdmin.id,
-              sellerId: seller.id,
-            },
-          });
-        } catch {
-          // Creado concurrentemente por otra petición
-        }
-      }
     }
   }
 }
@@ -334,16 +379,28 @@ export async function listAuthorizedThreadsForUser(
     },
   });
 
-  const summaries: ChatThreadSummary[] = await Promise.all(
-    threadsRaw.map(async (t) => {
-      const lastReadAt = t.reads[0]?.lastReadAt ?? null;
-      const unreadCount = await prisma.chatMessage.count({
-        where: {
-          threadId: t.id,
-          senderId: { not: user.id },
-          ...(lastReadAt ? { createdAt: { gt: lastReadAt } } : {}),
-        },
-      });
+  const threadIds = threadsRaw.map((t) => t.id);
+  const unreadMap = new Map<string, number>();
+  if (threadIds.length > 0) {
+    const unreadRows = await prisma.$queryRaw<
+      Array<{ threadId: string; unreadCount: bigint | number }>
+    >`
+      SELECT m."threadId" AS "threadId", COUNT(*)::int AS "unreadCount"
+      FROM "ChatMessage" m
+      LEFT JOIN "ChatThreadRead" r
+        ON r."threadId" = m."threadId" AND r."userId" = ${user.id}
+      WHERE m."threadId" IN (${Prisma.join(threadIds)})
+        AND m."senderId" <> ${user.id}
+        AND (r."lastReadAt" IS NULL OR m."createdAt" > r."lastReadAt")
+      GROUP BY m."threadId"
+    `;
+    for (const row of unreadRows) {
+      unreadMap.set(row.threadId, Number(row.unreadCount));
+    }
+  }
+
+  const summaries: ChatThreadSummary[] = threadsRaw.map((t) => {
+    const unreadCount = unreadMap.get(t.id) ?? 0;
 
       const isGroup = t.type === "GRUPAL";
       const lastMsg = t.messages[0] ?? null;
@@ -390,8 +447,7 @@ export async function listAuthorizedThreadsForUser(
           : null,
         updatedAt: (lastMsg?.createdAt ?? t.updatedAt).toISOString(),
       };
-    })
-  );
+    });
 
   summaries.sort((a, b) => {
     if (a.type === "GRUPAL" && b.type !== "GRUPAL") return -1;

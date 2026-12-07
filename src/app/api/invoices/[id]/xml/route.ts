@@ -100,32 +100,36 @@ export async function GET(
     );
   }
 
-  const xml = buildEcfXmlDocument({
-    tipoeCF,
-    eNCF: invoice.ncf,
-    fechaEmision: invoice.issueDate,
-    fechaVencimientoSecuencia: invoice.sequenceExpiresAt,
-    tipoPago: invoice.paymentType,
-    fechaLimitePago: invoice.dueDate,
-    rncEmisor: invoice.issuerRnc || COMPANY_INFO.rnc,
-    razonSocialEmisor: invoice.issuerName || COMPANY_INFO.name,
-    direccionEmisor: COMPANY_INFO.address,
-    rncComprador: invoice.buyerRncOrCedula,
-    razonSocialComprador: invoice.buyerName,
-    montoGravado: invoice.subtotalTaxable,
-    montoExento: invoice.subtotalExempt,
-    totalItbis: invoice.itbisAmount,
-    montoTotal: invoice.total,
-    isRfce: invoice.isRfce,
-    items: invoice.items.map((item) => ({
-      numeroLinea: item.lineOrder,
-      nombre: item.description,
-      cantidad: item.quantity,
-      precioUnitario: item.unitPrice,
-      taxTreatment: item.taxTreatment,
-      monto: item.lineSubtotal,
-    })),
-  });
+  // N-18: preferir el XML guardado al emitir (es el documento emitido y no
+  // debe regenerarse ignorándolo, como ya hacen las notas de crédito).
+  const xml =
+    invoice.xmlContent ||
+    buildEcfXmlDocument({
+      tipoeCF,
+      eNCF: invoice.ncf,
+      fechaEmision: invoice.issueDate,
+      fechaVencimientoSecuencia: invoice.sequenceExpiresAt,
+      tipoPago: invoice.paymentType,
+      fechaLimitePago: invoice.dueDate,
+      rncEmisor: invoice.issuerRnc || COMPANY_INFO.rnc,
+      razonSocialEmisor: invoice.issuerName || COMPANY_INFO.name,
+      direccionEmisor: COMPANY_INFO.address,
+      rncComprador: invoice.buyerRncOrCedula,
+      razonSocialComprador: invoice.buyerName,
+      montoGravado: invoice.subtotalTaxable,
+      montoExento: invoice.subtotalExempt,
+      totalItbis: invoice.itbisAmount,
+      montoTotal: invoice.total,
+      isRfce: invoice.isRfce,
+      items: invoice.items.map((item) => ({
+        numeroLinea: item.lineOrder,
+        nombre: item.description,
+        cantidad: item.quantity,
+        precioUnitario: item.unitPrice,
+        taxTreatment: item.taxTreatment,
+        monto: item.lineSubtotal,
+      })),
+    });
 
   return new NextResponse(xml, {
     status: 200,

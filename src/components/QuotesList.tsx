@@ -79,7 +79,7 @@ export function QuotesList({
   const router = useRouter();
   const searchParams = useSearchParams();
 
-  const [quotes] = useState<QuoteListRow[]>(initialQuotes);
+  const [quotes, setQuotes] = useState<QuoteListRow[]>(initialQuotes);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [currencyFilter, setCurrencyFilter] = useState("");
@@ -88,6 +88,10 @@ export function QuotesList({
   const [preselectedClientId, setPreselectedClientId] = useState<
     string | undefined
   >(undefined);
+
+  useEffect(() => {
+    setQuotes(initialQuotes);
+  }, [initialQuotes]);
 
   useEffect(() => {
     if (searchParams.get("new") === "1") {

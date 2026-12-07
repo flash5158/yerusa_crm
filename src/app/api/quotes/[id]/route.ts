@@ -5,6 +5,8 @@ import { findAuthorizedQuote } from "@/lib/access";
 import { recordActivity } from "@/lib/activity";
 import {
   formatCurrency,
+  isAllowedQuoteStatusTransition,
+  todayRdDateString,
   type QuoteStatus,
   type TaxTreatment,
 } from "@/lib/constants";
@@ -95,6 +97,21 @@ export async function PATCH(
         );
       }
       nextStatus = body.status.trim();
+      // N-02: la máquina de estados rechaza transiciones no permitidas
+      // (p. ej. RECHAZADA→ACEPTADA o VENCIDA→ACEPTADA).
+      if (
+        !isAllowedQuoteStatusTransition(
+          existing.status as QuoteStatus,
+          nextStatus as QuoteStatus
+        )
+      ) {
+        return NextResponse.json(
+          {
+            error: `No se puede cambiar el estado de la cotización de ${QUOTE_STATUS_LABELS[existing.status as QuoteStatus] ?? existing.status} a ${QUOTE_STATUS_LABELS[nextStatus as QuoteStatus] ?? nextStatus}.`,
+          },
+          { status: 400 }
+        );
+      }
       if (nextStatus !== existing.status && hasActiveInvoice) {
         return NextResponse.json(
           {
@@ -130,6 +147,35 @@ export async function PATCH(
         );
       }
       travelDate = parsedTravel.date ?? null;
+    }
+
+    // N-21: vigencia y viaje no pueden ser anteriores a la emisión.
+    // La emisión se compara en fecha RD: en UTC una cotización de las
+    // 20:00–23:59 RD ya es el día siguiente y rechazaría el mismo día RD.
+    const issueDateStr = todayRdDateString(existing.issueDate);
+    if (
+      validUntil &&
+      validUntil.toISOString().slice(0, 10) < issueDateStr
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            "La fecha de vigencia no puede ser anterior a la fecha de emisión.",
+        },
+        { status: 400 }
+      );
+    }
+    if (
+      travelDate &&
+      travelDate.toISOString().slice(0, 10) < issueDateStr
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            "La fecha de viaje no puede ser anterior a la fecha de emisión.",
+        },
+        { status: 400 }
+      );
     }
 
     const notes =
@@ -247,6 +293,15 @@ export async function PATCH(
       const totals = computeQuoteTotals(nextItemsInput, counts);
 
       const updated = await prisma.$transaction(async (tx) => {
+        // AUD-04: re-comprobar dentro de la transacción que no haya aparecido
+        // una factura activa entre la lectura inicial y esta escritura.
+        const activeInvoiceCount = await tx.invoice.count({
+          where: { quoteId: existing.id, status: { not: "ANULADA" } },
+        });
+        if (activeInvoiceCount > 0) {
+          throw new Error("HAS_ACTIVE_INVOICE");
+        }
+
         if (nextTravelersPayload !== null) {
           await tx.quoteTraveler.deleteMany({
             where: { quoteId: existing.id },
@@ -292,16 +347,29 @@ export async function PATCH(
       });
     }
 
-    const updated = await prisma.quote.update({
-      where: { id: existing.id },
-      data: {
-        status: nextStatus,
-        validUntil,
-        travelDate,
-        notes,
-        terms,
-      },
-      include: QUOTE_DETAIL_INCLUDE,
+    // AUD-04: la comprobación de factura activa también se repite dentro de
+    // la transacción, para que una factura creada entre la lectura y la
+    // escritura no se cuele.
+    const updated = await prisma.$transaction(async (tx) => {
+      if (nextStatus !== existing.status) {
+        const activeInvoiceCount = await tx.invoice.count({
+          where: { quoteId: existing.id, status: { not: "ANULADA" } },
+        });
+        if (activeInvoiceCount > 0) {
+          throw new Error("HAS_ACTIVE_INVOICE");
+        }
+      }
+      return tx.quote.update({
+        where: { id: existing.id },
+        data: {
+          status: nextStatus,
+          validUntil,
+          travelDate,
+          notes,
+          terms,
+        },
+        include: QUOTE_DETAIL_INCLUDE,
+      });
     });
 
     await recordActivity({
@@ -320,7 +388,25 @@ export async function PATCH(
       quote:
         user.role === "ADMIN" ? updated : { ...updated, invoices: [] },
     });
-  } catch {
+  } catch (err) {
+    // AUD-08: un JSON malformado es un 400 del cliente, no un 500.
+    if (err instanceof SyntaxError) {
+      return NextResponse.json(
+        { error: "El cuerpo de la solicitud no es un JSON válido." },
+        { status: 400 }
+      );
+    }
+    if (err instanceof Error && err.message === "HAS_ACTIVE_INVOICE") {
+      return NextResponse.json(
+        {
+          error:
+            user.role === "ADMIN"
+              ? "No se puede cambiar el estado porque esta cotización ya fue convertida en una factura activa."
+              : "No se puede cambiar el estado de esta cotización.",
+        },
+        { status: 409 }
+      );
+    }
     return NextResponse.json(
       { error: "No se pudo actualizar la cotización." },
       { status: 500 }
@@ -353,7 +439,36 @@ export async function DELETE(
     );
   }
 
-  await prisma.quote.delete({ where: { id: existing.id } });
+  // AUD-04: re-comprobar dentro de la transacción que no haya aparecido una
+  // factura entre la lectura inicial y el borrado.
+  try {
+    await prisma.$transaction(async (tx) => {
+      const invoiceCount = await tx.invoice.count({
+        where: { quoteId: existing.id },
+      });
+      if (invoiceCount > 0) {
+        throw new Error("HAS_INVOICES");
+      }
+      await tx.quote.delete({ where: { id: existing.id } });
+    });
+  } catch (err) {
+    if (err instanceof Error && err.message === "HAS_INVOICES") {
+      return NextResponse.json(
+        {
+          error:
+            user.role === "ADMIN"
+              ? "No se puede eliminar una cotización que ya tiene facturas vinculadas."
+              : "No se puede eliminar esta cotización.",
+        },
+        { status: 409 }
+      );
+    }
+    return NextResponse.json(
+      { error: "No se pudo eliminar la cotización." },
+      { status: 500 }
+    );
+  }
+
   await recordActivity({
     actorId: user.id,
     action: "QUOTE_DELETED",

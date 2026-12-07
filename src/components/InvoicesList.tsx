@@ -138,7 +138,7 @@ export function InvoicesList({
     <div>
       <div className="page-header">
         <div>
-          <div className="page-eyebrow">Comprobantes fiscales · DGII DEMO</div>
+          <div className="page-eyebrow">Comprobantes fiscales · Borradores (sin envío a DGII)</div>
           <h1 className="page-title">Facturación y e-CF</h1>
           <p className="page-subtitle">
             Emisión de comprobantes serie B y borradores electrónicos serie E con
@@ -160,11 +160,11 @@ export function InvoicesList({
 
       <div className="alert-banner" role="status">
         <div>
-          <strong>Modo DEMO sin conexión DGII en vivo:</strong> Los comprobantes
-          electrónicos se emiten como <strong>BORRADOR</strong> o{" "}
+          <strong>Borradores sin envío a la DGII:</strong> los comprobantes
+          electrónicos se guardan como <strong>BORRADOR</strong> o{" "}
           <strong>SIMULADO_ENVIADO</strong> (nunca &ldquo;Aceptado por DGII&rdquo;).
-          Para operar en vivo faltan certificado digital para procedimiento
-          tributario, registro como emisor electrónico y secuencias autorizadas reales.
+          Para operar en vivo faltan: certificado digital, registro como emisor
+          electrónico y secuencias autorizadas reales.
         </div>
         <Link href="/configuracion" className="badge badge-gold">
           Checklist para ir en vivo
@@ -220,7 +220,7 @@ export function InvoicesList({
         </div>
 
         <div className="kpi-card">
-          <div className="kpi-label">Emisor DEMO</div>
+          <div className="kpi-label">Emisor (borrador)</div>
           <div className="kpi-value tabular" style={{ fontSize: 22 }}>
             RNC 133-06837-2
           </div>
@@ -349,7 +349,7 @@ export function InvoicesList({
                       href="/facturacion/nueva"
                       style={{ fontWeight: 600, textDecoration: "underline" }}
                     >
-                      Emitir una factura DEMO
+                      Crear un borrador de factura
                     </Link>
                     .
                   </td>
@@ -454,7 +454,7 @@ export function InvoicesList({
                           <a
                             href={`/api/invoices/${inv.id}/xml`}
                             className="btn btn-outline btn-sm"
-                            title="Descargar XML e-CF v1.0 (DEMO)"
+                            title="Descargar XML e-CF v1.0 (borrador)"
                           >
                             XML
                           </a>
@@ -477,7 +477,7 @@ export function InvoicesList({
                 href="/facturacion/nueva"
                 style={{ fontWeight: 600, textDecoration: "underline" }}
               >
-                Emitir una factura DEMO
+                Crear un borrador de factura
               </Link>
               .
             </div>

@@ -1,33 +1,26 @@
+import "server-only";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { prisma } from "./db";
+import {
+  DEFAULT_QUOTE_ORDER_PREFIX,
+  DEFAULT_QUOTE_ORDER_NEXT_NUMBER,
+  normalizeOrderPrefix,
+  formatOrderNumber,
+  type QuoteOrderSettings,
+} from "./order-format";
+
+export {
+  DEFAULT_QUOTE_ORDER_PREFIX,
+  DEFAULT_QUOTE_ORDER_NEXT_NUMBER,
+  normalizeOrderPrefix,
+  formatOrderNumber,
+  type QuoteOrderSettings,
+};
 
 export const SETTING_KEYS = {
   QUOTE_ORDER_PREFIX: "quote_order_prefix",
   QUOTE_ORDER_NEXT_NUMBER: "quote_order_next_number",
 } as const;
-
-export const DEFAULT_QUOTE_ORDER_PREFIX = "SO";
-export const DEFAULT_QUOTE_ORDER_NEXT_NUMBER = 8113;
-
-export interface QuoteOrderSettings {
-  prefix: string;
-  nextNumber: number;
-  preview: string;
-}
-
-export function normalizeOrderPrefix(raw: string | null | undefined): string {
-  const cleaned = (raw ?? "")
-    .trim()
-    .toUpperCase()
-    .replace(/[^A-Z0-9-]/g, "");
-  return cleaned || DEFAULT_QUOTE_ORDER_PREFIX;
-}
-
-export function formatOrderNumber(prefix: string, num: number): string {
-  const safePrefix = normalizeOrderPrefix(prefix);
-  const safeNum = Number.isFinite(num) && num >= 1 ? Math.floor(num) : 1;
-  return `${safePrefix}-${String(safeNum).padStart(4, "0")}`;
-}
 
 export async function getQuoteOrderSettings(
   db: PrismaClient | Prisma.TransactionClient = prisma
@@ -69,18 +62,26 @@ export async function allocateNextOrderNumber(
   tx: Prisma.TransactionClient
 ): Promise<string> {
   const current = await getQuoteOrderSettings(tx);
-  let candidate = current.nextNumber;
-  let assigned = formatOrderNumber(current.prefix, candidate);
+  const existingQuotes = await tx.quote.findMany({
+    where: { orderNumber: { startsWith: `${current.prefix}-` } },
+    select: { orderNumber: true },
+    orderBy: { orderNumber: "desc" },
+    take: 200,
+  });
 
-  for (let i = 0; i < 200; i++) {
-    const existing = await tx.quote.findUnique({
-      where: { orderNumber: assigned },
-      select: { id: true },
-    });
-    if (!existing) break;
-    candidate += 1;
-    assigned = formatOrderNumber(current.prefix, candidate);
+  const prefixWithDash = `${current.prefix}-`;
+  let maxExisting = 0;
+  for (const row of existingQuotes) {
+    if (!row.orderNumber || !row.orderNumber.startsWith(prefixWithDash)) continue;
+    const suffix = row.orderNumber.slice(prefixWithDash.length);
+    const parsed = Number.parseInt(suffix, 10);
+    if (Number.isFinite(parsed) && parsed > maxExisting) {
+      maxExisting = parsed;
+    }
   }
+
+  const candidate = Math.max(current.nextNumber, maxExisting + 1);
+  const assigned = formatOrderNumber(current.prefix, candidate);
 
   await tx.setting.upsert({
     where: { key: SETTING_KEYS.QUOTE_ORDER_PREFIX },

@@ -7,6 +7,7 @@ import { emitPipelineEvent } from "@/lib/pipeline-events";
 import {
   PIPELINE_STAGES,
   STAGE_SHORT_LABELS,
+  isValidEmail,
   type PipelineStage,
   parsePagination,
   round2,
@@ -128,7 +129,7 @@ export async function POST(request: NextRequest) {
     }
 
     const estimatedRaw = Number(body.estimatedValue ?? 0);
-    if (Number.isNaN(estimatedRaw) || estimatedRaw < 0) {
+    if (!Number.isFinite(estimatedRaw) || estimatedRaw < 0) {
       return NextResponse.json(
         { error: "El valor estimado en DOP debe ser un número mayor o igual a cero." },
         { status: 400 }
@@ -157,16 +158,55 @@ export async function POST(request: NextRequest) {
 
     const rawRnc = cleanOptString(body.rncOrCedula);
     const rncCheck = rawRnc ? validateRncOrCedula(rawRnc) : null;
+    const normalizedRnc = rawRnc ? rawRnc.replace(/[^0-9]/g, "") || rawRnc : null;
+
+    // N-06: el email debe tener formato válido y se guarda en minúsculas
+    // para que la comprobación de duplicados no dependa de mayúsculas.
+    const rawEmail = cleanOptString(body.email);
+    const email = rawEmail ? rawEmail.toLowerCase() : null;
+    if (email && !isValidEmail(email)) {
+      return NextResponse.json(
+        { error: "El correo electrónico no tiene un formato válido." },
+        { status: 400 }
+      );
+    }
 
     const created = await prisma.$transaction(async (tx) => {
+      // N-06: sin unicidad en base de datos (requeriría migración), el
+      // servidor rechaza duplicados por RNC/cédula o por email con 409.
+      // Queda una ventana de carrera mínima entre la lectura y la creación;
+      // la unicidad real exige un índice único en una migración futura.
+      if (normalizedRnc) {
+        const dupRnc = await tx.client.findFirst({
+          where: { rncOrCedula: normalizedRnc },
+          select: { id: true, name: true },
+        });
+        if (dupRnc) {
+          throw new Error(
+            `DUPLICATE_RNC:Ya existe otro cliente con ese RNC o cédula ("${dupRnc.name}").`
+          );
+        }
+      }
+      if (email) {
+        const dupEmail = await tx.client.findFirst({
+          where: { email: { equals: email, mode: "insensitive" } },
+          select: { id: true, name: true },
+        });
+        if (dupEmail) {
+          throw new Error(
+            `DUPLICATE_EMAIL:Ya existe otro cliente con ese correo electrónico ("${dupEmail.name}").`
+          );
+        }
+      }
+
       const client = await tx.client.create({
         data: {
           name,
           contactName: cleanOptString(body.contactName),
-          rncOrCedula: rawRnc ? rawRnc.replace(/[^0-9]/g, "") || rawRnc : null,
+          rncOrCedula: normalizedRnc,
           clientType,
           phone: cleanOptString(body.phone),
-          email: cleanOptString(body.email),
+          email,
           address: cleanOptString(body.address),
           source: cleanOptString(body.source),
           stage,
@@ -223,7 +263,28 @@ export async function POST(request: NextRequest) {
       },
       { status: 201 }
     );
-  } catch {
+  } catch (err) {
+    // AUD-08: un JSON malformado es un 400 del cliente, no un 500.
+    if (err instanceof SyntaxError) {
+      return NextResponse.json(
+        { error: "El cuerpo de la solicitud no es un JSON válido." },
+        { status: 400 }
+      );
+    }
+    if (err instanceof Error) {
+      if (err.message.startsWith("DUPLICATE_RNC:")) {
+        return NextResponse.json(
+          { error: err.message.slice("DUPLICATE_RNC:".length) },
+          { status: 409 }
+        );
+      }
+      if (err.message.startsWith("DUPLICATE_EMAIL:")) {
+        return NextResponse.json(
+          { error: err.message.slice("DUPLICATE_EMAIL:".length) },
+          { status: 409 }
+        );
+      }
+    }
     return NextResponse.json(
       { error: "No se pudo registrar el cliente." },
       { status: 500 }
