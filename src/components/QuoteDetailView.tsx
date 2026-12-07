@@ -118,6 +118,8 @@ export interface QuoteDetailData {
 
 interface QuoteDetailViewProps {
   initialQuote: QuoteDetailData;
+  isAdmin: boolean;
+  hasActiveInvoice: boolean;
 }
 
 function toDateInput(iso: string | null): string {
@@ -153,7 +155,11 @@ function mapTravelersToEditable(
   }));
 }
 
-export function QuoteDetailView({ initialQuote }: QuoteDetailViewProps) {
+export function QuoteDetailView({
+  initialQuote,
+  isAdmin,
+  hasActiveInvoice,
+}: QuoteDetailViewProps) {
   const router = useRouter();
   const [quote, setQuote] = useState<QuoteDetailData>(initialQuote);
   const [editing, setEditing] = useState(false);
@@ -206,8 +212,11 @@ export function QuoteDetailView({ initialQuote }: QuoteDetailViewProps) {
   const [convertError, setConvertError] = useState<string | null>(null);
   const [deletingQuote, setDeletingQuote] = useState(false);
 
-  const activeInvoice = quote.invoices.find((inv) => inv.status !== "ANULADA");
-  const canEditItems = !activeInvoice;
+  const activeInvoice = isAdmin
+    ? quote.invoices.find((inv) => inv.status !== "ANULADA")
+    : undefined;
+  const hasInvoice = isAdmin ? Boolean(activeInvoice) : hasActiveInvoice;
+  const canEditItems = !hasInvoice;
 
   const quoteCurrency: QuoteCurrency = quote.currency === "USD" ? "USD" : "DOP";
   const travelerCounts = useMemo(
@@ -611,9 +620,9 @@ export function QuoteDetailView({ initialQuote }: QuoteDetailViewProps) {
               className="field-input field-input-compact"
               style={{ width: "auto" }}
               value={quote.status}
-              disabled={saving || Boolean(activeInvoice)}
+              disabled={saving || hasInvoice}
               title={
-                activeInvoice
+                hasInvoice
                   ? "No se puede cambiar el estado porque ya tiene una factura activa"
                   : undefined
               }
@@ -638,7 +647,7 @@ export function QuoteDetailView({ initialQuote }: QuoteDetailViewProps) {
               </button>
             )}
 
-            {quote.status === "ACEPTADA" && !activeInvoice && (
+            {isAdmin && quote.status === "ACEPTADA" && !hasInvoice && (
               <>
                 <button
                   type="button"
@@ -667,7 +676,7 @@ export function QuoteDetailView({ initialQuote }: QuoteDetailViewProps) {
               Imprimir / Guardar PDF
             </button>
 
-            {!activeInvoice && quote.invoices.length === 0 && (
+            {!hasInvoice && quote.invoices.length === 0 && (
               <button
                 type="button"
                 className="btn btn-outline"

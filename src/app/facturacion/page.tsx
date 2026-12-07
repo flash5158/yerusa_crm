@@ -1,4 +1,5 @@
 import React from "react";
+import { redirect } from "next/navigation";
 import { clientOwnerScope, requirePageUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { AppShell } from "@/components/AppShell";
@@ -13,6 +14,9 @@ export const dynamic = "force-dynamic";
 
 export default async function InvoicesPage() {
   const user = await requirePageUser();
+  if (user.role !== "ADMIN") {
+    redirect("/");
+  }
 
   const scope = clientOwnerScope(user);
 

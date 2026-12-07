@@ -330,32 +330,34 @@ export function AppShell({ user, children }: AppShellProps) {
             </div>
           </div>
 
-          <div className="nav-group">
-            <div className="nav-section-label">Fiscal DGII (DEMO)</div>
-            <div className="nav-list">
-              {navFiscal.map((item) => {
-                const isActive =
-                  item.href === "/facturacion"
-                    ? pathname === "/facturacion" ||
-                      pathname.startsWith("/facturacion/nueva") ||
-                      (pathname.startsWith("/facturacion/") &&
-                        !pathname.startsWith("/facturacion/secuencias"))
-                    : pathname.startsWith(item.href);
-                return (
-                  <Link
-                    key={item.href}
-                    href={item.href}
-                    className={`nav-link ${isActive ? "active" : ""}`}
-                  >
-                    <span className="nav-link-inner">
-                      <NavIcon name={item.icon} />
-                      <span>{item.label}</span>
-                    </span>
-                  </Link>
-                );
-              })}
+          {user.role === "ADMIN" && (
+            <div className="nav-group">
+              <div className="nav-section-label">Fiscal DGII (DEMO)</div>
+              <div className="nav-list">
+                {navFiscal.map((item) => {
+                  const isActive =
+                    item.href === "/facturacion"
+                      ? pathname === "/facturacion" ||
+                        pathname.startsWith("/facturacion/nueva") ||
+                        (pathname.startsWith("/facturacion/") &&
+                          !pathname.startsWith("/facturacion/secuencias"))
+                      : pathname.startsWith(item.href);
+                  return (
+                    <Link
+                      key={item.href}
+                      href={item.href}
+                      className={`nav-link ${isActive ? "active" : ""}`}
+                    >
+                      <span className="nav-link-inner">
+                        <NavIcon name={item.icon} />
+                        <span>{item.label}</span>
+                      </span>
+                    </Link>
+                  );
+                })}
+              </div>
             </div>
-          </div>
+          )}
 
           {user.role === "ADMIN" && (
             <div className="nav-group">
@@ -406,15 +408,19 @@ export function AppShell({ user, children }: AppShellProps) {
         </nav>
 
         <div className="sidebar-footer">
-          <div className="sidebar-demo-pill">
-            <span className="sidebar-demo-dot" />
-            Simulación e-CF (DEMO)
-          </div>
+          {user.role === "ADMIN" && (
+            <>
+              <div className="sidebar-demo-pill">
+                <span className="sidebar-demo-dot" />
+                Simulación e-CF (DEMO)
+              </div>
+              <div className="sidebar-footer-sub">
+                Comprobantes e-CF en modo simulado sin envío DGII.
+              </div>
+            </>
+          )}
           <div className="sidebar-footer-line">
             RNC: <strong className="tabular">{COMPANY_INFO.rncFormatted}</strong>
-          </div>
-          <div className="sidebar-footer-sub">
-            Comprobantes e-CF en modo simulado sin envío DGII.
           </div>
         </div>
       </aside>
@@ -534,15 +540,27 @@ export function AppShell({ user, children }: AppShellProps) {
           <NavIcon name="clients" />
           <span>Clientes</span>
         </Link>
-        <Link
-          href="/facturacion"
-          className={`mobile-bottom-item ${
-            pathname.startsWith("/facturacion") ? "active" : ""
-          }`}
-        >
-          <NavIcon name="invoices" />
-          <span>Facturas</span>
-        </Link>
+        {user.role === "ADMIN" ? (
+          <Link
+            href="/facturacion"
+            className={`mobile-bottom-item ${
+              pathname.startsWith("/facturacion") ? "active" : ""
+            }`}
+          >
+            <NavIcon name="invoices" />
+            <span>Facturas</span>
+          </Link>
+        ) : (
+          <Link
+            href="/cotizaciones"
+            className={`mobile-bottom-item ${
+              pathname.startsWith("/cotizaciones") ? "active" : ""
+            }`}
+          >
+            <NavIcon name="quotes" />
+            <span>Cotizaciones</span>
+          </Link>
+        )}
         <button
           type="button"
           className={`mobile-bottom-item ${mobileNavOpen ? "active" : ""}`}

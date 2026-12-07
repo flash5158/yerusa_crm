@@ -866,13 +866,14 @@ export function DashboardView({ user, summary }: DashboardViewProps) {
           </div>
         </section>
 
-        <section className="card">
-          <div className="card-header">
-            <h2 className="card-title">Comprobantes recientes (DEMO)</h2>
-            <Link href="/facturacion" className="btn btn-outline btn-sm">
-              Ir a Facturación
-            </Link>
-          </div>
+        {isAdmin && (
+          <section className="card">
+            <div className="card-header">
+              <h2 className="card-title">Comprobantes recientes (DEMO)</h2>
+              <Link href="/facturacion" className="btn btn-outline btn-sm">
+                Ir a Facturación
+              </Link>
+            </div>
           <div className="table-wrap desktop-table-only">
             <table className="data-table data-table-compact">
               <thead>
@@ -1017,7 +1018,8 @@ export function DashboardView({ user, summary }: DashboardViewProps) {
               </div>
             )}
           </div>
-        </section>
+          </section>
+        )}
       </div>
     </div>
   );

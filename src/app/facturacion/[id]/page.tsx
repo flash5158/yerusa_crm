@@ -1,4 +1,4 @@
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { requirePageUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { AppShell } from "@/components/AppShell";
@@ -16,6 +16,9 @@ export default async function InvoiceDetailPage({
   params: { id: string };
 }) {
   const user = await requirePageUser();
+  if (user.role !== "ADMIN") {
+    redirect("/");
+  }
 
   const invoice = await prisma.invoice.findUnique({
     where: { id: params.id },

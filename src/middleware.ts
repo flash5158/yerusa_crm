@@ -88,7 +88,22 @@ export async function middleware(request: NextRequest) {
     return NextResponse.redirect(new URL("/", request.url));
   }
 
+  if (pathname.startsWith("/facturacion") && session.role !== "ADMIN") {
+    return NextResponse.redirect(new URL("/", request.url));
+  }
+
+  if (pathname.startsWith("/configuracion") && session.role !== "ADMIN") {
+    return NextResponse.redirect(new URL("/", request.url));
+  }
+
   if (pathname.startsWith("/api/contabilidad") && session.role !== "ADMIN") {
+    return NextResponse.json(
+      { error: "Acceso restringido a administradores" },
+      { status: 403 }
+    );
+  }
+
+  if (pathname.startsWith("/api/invoices") && session.role !== "ADMIN") {
     return NextResponse.json(
       { error: "Acceso restringido a administradores" },
       { status: 403 }

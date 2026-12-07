@@ -1,5 +1,6 @@
 import React from "react";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { clientOwnerScope, requirePageUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { AppShell } from "@/components/AppShell";
@@ -110,6 +111,9 @@ const OPEN_ACCOUNTANT_QUESTIONS = [
 
 export default async function ConfigurationPage() {
   const user = await requirePageUser();
+  if (user.role !== "ADMIN") {
+    redirect("/");
+  }
   const isAdmin = user.role === "ADMIN";
   const scope = clientOwnerScope(user);
 

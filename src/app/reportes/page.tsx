@@ -36,18 +36,20 @@ export default async function ReportsPage() {
         },
       },
     }),
-    prisma.invoice.findMany({
-      where: { client: scope },
-      orderBy: [{ issueDate: "desc" }, { invoiceNumber: "desc" }],
-      include: {
-        client: {
-          select: {
-            assignedToId: true,
-            assignedTo: { select: { name: true } },
+    isAdmin
+      ? prisma.invoice.findMany({
+          where: { client: scope },
+          orderBy: [{ issueDate: "desc" }, { invoiceNumber: "desc" }],
+          include: {
+            client: {
+              select: {
+                assignedToId: true,
+                assignedTo: { select: { name: true } },
+              },
+            },
           },
-        },
-      },
-    }),
+        })
+      : Promise.resolve([]),
     isAdmin
       ? prisma.user.findMany({
           orderBy: { name: "asc" },

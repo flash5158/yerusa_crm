@@ -112,13 +112,15 @@ export async function GET(request: NextRequest) {
         },
       },
     }),
-    prisma.invoice.findMany({
-      where: { client: clientWhere },
-      orderBy: [{ issueDate: "desc" }, { invoiceNumber: "desc" }],
-      include: {
-        client: { select: { assignedTo: { select: { name: true } } } },
-      },
-    }),
+    user.role === "ADMIN"
+      ? prisma.invoice.findMany({
+          where: { client: clientWhere },
+          orderBy: [{ issueDate: "desc" }, { invoiceNumber: "desc" }],
+          include: {
+            client: { select: { assignedTo: { select: { name: true } } } },
+          },
+        })
+      : Promise.resolve([]),
   ]);
 
   const activePipelineValue = round2(

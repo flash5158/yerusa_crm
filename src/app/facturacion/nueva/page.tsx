@@ -1,4 +1,5 @@
 import React from "react";
+import { redirect } from "next/navigation";
 import { clientOwnerScope, requirePageUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { AppShell } from "@/components/AppShell";
@@ -20,6 +21,9 @@ export default async function NewInvoicePage({
   searchParams?: { clientId?: string; quoteId?: string };
 }) {
   const user = await requirePageUser();
+  if (user.role !== "ADMIN") {
+    redirect("/");
+  }
 
   const scope = clientOwnerScope(user);
 

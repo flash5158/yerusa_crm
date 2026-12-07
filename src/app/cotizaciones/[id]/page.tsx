@@ -50,6 +50,11 @@ export default async function QuoteDetailPage({
     notFound();
   }
 
+  const isAdmin = user.role === "ADMIN";
+  const hasActiveInvoice = quote.invoices.some(
+    (inv) => inv.status !== "ANULADA"
+  );
+
   const initialQuote: QuoteDetailData = {
     id: quote.id,
     quoteNumber: quote.quoteNumber,
@@ -91,22 +96,28 @@ export default async function QuoteDetailPage({
       ...item,
       serviceDate: item.serviceDate ? item.serviceDate.toISOString() : null,
     })),
-    invoices: quote.invoices.map((inv) => ({
-      id: inv.id,
-      invoiceNumber: inv.invoiceNumber,
-      ncf: inv.ncf,
-      ncfType: inv.ncfType,
-      status: inv.status,
-      isElectronic: inv.isElectronic,
-      isRfce: inv.isRfce,
-      total: inv.total,
-      issueDate: inv.issueDate.toISOString(),
-    })),
+    invoices: isAdmin
+      ? quote.invoices.map((inv) => ({
+          id: inv.id,
+          invoiceNumber: inv.invoiceNumber,
+          ncf: inv.ncf,
+          ncfType: inv.ncfType,
+          status: inv.status,
+          isElectronic: inv.isElectronic,
+          isRfce: inv.isRfce,
+          total: inv.total,
+          issueDate: inv.issueDate.toISOString(),
+        }))
+      : [],
   };
 
   return (
     <AppShell user={user}>
-      <QuoteDetailView initialQuote={initialQuote} />
+      <QuoteDetailView
+        initialQuote={initialQuote}
+        isAdmin={isAdmin}
+        hasActiveInvoice={hasActiveInvoice}
+      />
     </AppShell>
   );
 }

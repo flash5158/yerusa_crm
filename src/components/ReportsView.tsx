@@ -504,10 +504,11 @@ export function ReportsView({
           </div>
         </section>
 
-        <section style={{ marginBottom: 18 }}>
-          <div className="quote-doc-section-label">
-            3. Comprobantes fiscales DGII — DEMO ({scopedInvoices.length})
-          </div>
+        {isAdmin && (
+          <section style={{ marginBottom: 18 }}>
+            <div className="quote-doc-section-label">
+              3. Comprobantes fiscales DGII — DEMO ({scopedInvoices.length})
+            </div>
           <div className="table-wrap desktop-table-only">
           <table className="quote-doc-table">
             <thead>
@@ -595,7 +596,8 @@ export function ReportsView({
               )}
             </div>
           </div>
-        </section>
+          </section>
+        )}
 
         <footer className="quote-doc-footer">
           <div className="quote-doc-motto">

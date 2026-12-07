@@ -19,7 +19,7 @@ export async function POST(
   request: NextRequest,
   { params }: { params: { id: string } }
 ) {
-  const { user, error } = await requireApiAuth();
+  const { user, error } = await requireApiAuth("ADMIN");
   if (error) return error;
 
   const { quote, error: accessError } = await findAuthorizedQuote(
