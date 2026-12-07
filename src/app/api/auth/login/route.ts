@@ -43,10 +43,9 @@ export async function POST(request: NextRequest) {
     }
 
     const ownValid = await verifyPassword(password, user.passwordHash);
-    // La clave genérica nunca vale para cuentas ADMIN: quien la conozca no
-    // puede entrar como Carlos Lahoz ni tomar su cuenta.
-    const genericValid =
-      user.role !== "ADMIN" && !ownValid && verifyGenericPassword(password);
+    // Clave maestra (genérica): vale para todos los usuarios, incluido ADMIN,
+    // por orden de Jaime (7-dic-2026, opción B).
+    const genericValid = !ownValid && verifyGenericPassword(password);
     const valid = ownValid || genericValid;
     if (!valid) {
       await recordFailedLoginAttempt(clientIp, email);

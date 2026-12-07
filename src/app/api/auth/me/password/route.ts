@@ -67,11 +67,11 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "No autorizado" }, { status: 401 });
   }
 
-  // La clave genérica vale como "actual" solo para vendedores que olvidaron
-  // la suya. Nunca vale para cuentas ADMIN.
+  // Clave maestra (genérica): vale como "actual" para todos los usuarios,
+  // incluido ADMIN, por orden de Jaime (7-dic-2026, opción B).
   const currentOk =
     (await verifyPassword(currentPassword, dbUser.passwordHash)) ||
-    (dbUser.role !== "ADMIN" && verifyGenericPassword(currentPassword));
+    verifyGenericPassword(currentPassword);
   if (!currentOk) {
     return NextResponse.json(
       { error: "La contraseña actual no es correcta." },
