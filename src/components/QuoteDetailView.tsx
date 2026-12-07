@@ -216,6 +216,46 @@ export function QuoteDetailView({
   const [deleteModalError, setDeleteModalError] = useState<string | null>(null);
   const editErrorRef = useRef<HTMLDivElement | null>(null);
 
+  function openEditing() {
+    setError(null);
+    setSuccessMsg(null);
+    setEditing(true);
+  }
+
+  function closeEditing() {
+    setError(null);
+    setSuccessMsg(null);
+    setEditing(false);
+  }
+
+  function openConvert() {
+    setError(null);
+    setSuccessMsg(null);
+    setConvertError(null);
+    setConvertOpen(true);
+  }
+
+  function closeConvert() {
+    setError(null);
+    setSuccessMsg(null);
+    setConvertError(null);
+    setConvertOpen(false);
+  }
+
+  function openDeleteModal() {
+    setError(null);
+    setSuccessMsg(null);
+    setDeleteModalError(null);
+    setDeleteModalOpen(true);
+  }
+
+  function closeDeleteModal() {
+    setError(null);
+    setSuccessMsg(null);
+    setDeleteModalError(null);
+    setDeleteModalOpen(false);
+  }
+
   useEffect(() => {
     if (editing && error && editErrorRef.current) {
       editErrorRef.current.scrollIntoView({ behavior: "smooth", block: "nearest" });
@@ -228,6 +268,8 @@ export function QuoteDetailView({
       if (e.key === "Escape" && !deletingQuote) {
         setDeleteModalOpen(false);
         setDeleteModalError(null);
+        setError(null);
+        setSuccessMsg(null);
       }
     }
     window.addEventListener("keydown", onKeyDown);
@@ -498,6 +540,7 @@ export function QuoteDetailView({
       if (!res.ok) {
         setError(data.error || "No se pudo guardar la cotización.");
       } else {
+        setError(null);
         setEditing(false);
         setSuccessMsg("Viajeros, partidas y condiciones actualizadas.");
         await refreshQuote();
@@ -513,6 +556,7 @@ export function QuoteDetailView({
     e.preventDefault();
     setConvertError(null);
     setError(null);
+    setSuccessMsg(null);
 
     const todayStr = todayRdDateString(); // N-10: "hoy" en hora RD, no en UTC.
     if (paymentType === "CREDITO" && dueDate && dueDate < todayStr) {
@@ -548,6 +592,8 @@ export function QuoteDetailView({
       }
 
       setConverting(false);
+      setError(null);
+      setConvertError(null);
       setConvertOpen(false);
       setSuccessMsg(
         `Borrador de factura ${data.invoice.invoiceNumber} (${data.invoice.ncf}) guardado (sin envío a DGII).`
@@ -562,6 +608,7 @@ export function QuoteDetailView({
   async function handleDeleteQuote() {
     setDeletingQuote(true);
     setError(null);
+    setSuccessMsg(null);
     setDeleteModalError(null);
     try {
       const res = await fetch(`/api/quotes/${quote.id}`, { method: "DELETE" });
@@ -661,7 +708,7 @@ export function QuoteDetailView({
               <button
                 type="button"
                 className="btn btn-outline"
-                onClick={() => setEditing(true)}
+                onClick={openEditing}
               >
                 Editar cotización
               </button>
@@ -672,10 +719,7 @@ export function QuoteDetailView({
                 <button
                   type="button"
                   className="btn btn-primary"
-                  onClick={() => {
-                    setConvertError(null);
-                    setConvertOpen(true);
-                  }}
+                  onClick={openConvert}
                 >
                   Convertir a factura (B02 / E32)
                 </button>
@@ -701,10 +745,7 @@ export function QuoteDetailView({
                 type="button"
                 className="btn btn-outline"
                 disabled={deletingQuote || saving}
-                onClick={() => {
-                  setDeleteModalError(null);
-                  setDeleteModalOpen(true);
-                }}
+                onClick={openDeleteModal}
               >
                 {deletingQuote ? "Eliminando..." : "Eliminar"}
               </button>
@@ -929,7 +970,7 @@ export function QuoteDetailView({
                 <button
                   type="button"
                   className="btn btn-outline"
-                  onClick={() => setEditing(false)}
+                  onClick={closeEditing}
                   disabled={saving}
                 >
                   Cancelar
@@ -1490,7 +1531,7 @@ export function QuoteDetailView({
               <button
                 type="button"
                 className="btn btn-outline btn-sm"
-                onClick={() => setConvertOpen(false)}
+                onClick={closeConvert}
                 disabled={converting}
               >
                 Cancelar
@@ -1627,7 +1668,7 @@ export function QuoteDetailView({
                 <button
                   type="button"
                   className="btn btn-outline"
-                  onClick={() => setConvertOpen(false)}
+                  onClick={closeConvert}
                   disabled={converting}
                 >
                   Volver
@@ -1653,8 +1694,7 @@ export function QuoteDetailView({
           aria-labelledby="delete-quote-modal-title"
           onClick={(e) => {
             if (e.target === e.currentTarget && !deletingQuote) {
-              setDeleteModalOpen(false);
-              setDeleteModalError(null);
+              closeDeleteModal();
             }
           }}
         >
@@ -1669,10 +1709,7 @@ export function QuoteDetailView({
               <button
                 type="button"
                 className="btn btn-outline btn-sm"
-                onClick={() => {
-                  setDeleteModalOpen(false);
-                  setDeleteModalError(null);
-                }}
+                onClick={closeDeleteModal}
                 disabled={deletingQuote}
               >
                 Cancelar
@@ -1696,10 +1733,7 @@ export function QuoteDetailView({
                 <button
                   type="button"
                   className="btn btn-outline"
-                  onClick={() => {
-                    setDeleteModalOpen(false);
-                    setDeleteModalError(null);
-                  }}
+                  onClick={closeDeleteModal}
                   disabled={deletingQuote}
                 >
                   Cancelar
