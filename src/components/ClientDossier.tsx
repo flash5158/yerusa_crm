@@ -962,7 +962,7 @@ export function ClientDossier({
             </div>
           </section>
 
-          {client.invoices.length > 0 && (
+          {isAdmin && client.invoices.length > 0 && (
             <section className="card">
               <div className="card-header">
                 <h2 className="card-title">Comprobantes fiscales emitidos</h2>

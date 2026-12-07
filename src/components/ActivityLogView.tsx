@@ -46,9 +46,29 @@ export function ActivityLogView({
   const [actorFilter, setActorFilter] = useState("");
   const [entityFilter, setEntityFilter] = useState("");
 
+  const visibleEntityOptions = useMemo(
+    () =>
+      isAdmin
+        ? ENTITY_OPTIONS
+        : ENTITY_OPTIONS.filter(
+            (opt) =>
+              opt.value !== "INVOICE" &&
+              opt.value !== "CREDIT_NOTE" &&
+              opt.value !== "SEQUENCE"
+          ),
+    [isAdmin]
+  );
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return initialActivities.filter((item) => {
+      if (
+        !isAdmin &&
+        (item.entityType === "INVOICE" ||
+          item.entityType === "CREDIT_NOTE" ||
+          item.entityType === "SEQUENCE")
+      )
+        return false;
       if (isAdmin && actorFilter && item.actorId !== actorFilter) return false;
       if (entityFilter && item.entityType !== entityFilter) return false;
       if (!q) return true;
@@ -133,7 +153,7 @@ export function ActivityLogView({
               value={entityFilter}
               onChange={(e) => setEntityFilter(e.target.value)}
             >
-              {ENTITY_OPTIONS.map((opt) => (
+              {visibleEntityOptions.map((opt) => (
                 <option key={opt.value} value={opt.value}>
                   {opt.label}
                 </option>

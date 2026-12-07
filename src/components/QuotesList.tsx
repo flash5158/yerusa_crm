@@ -202,7 +202,7 @@ export function QuotesList({
                   acceptedSummary.usd,
                   "USD"
                 )} · Eq. DOP: ${formatDOP(acceptedSummary.dopEquivTotal)}`
-              : "Listas para facturar B02 o E32"}
+              : isAdmin ? "Listas para facturar B02 o E32" : "Sin aceptadas en USD"}
           </div>
         </div>
       </section>
@@ -289,7 +289,7 @@ export function QuotesList({
                 <th>Orden #</th>
                 <th>Cliente / Viajeros</th>
                 <th>Emisión</th>
-                <th>Estado / NCF</th>
+                <th>{isAdmin ? "Estado / NCF" : "Estado"}</th>
                 <th className="num">Base / ITBIS</th>
                 <th className="num">Total</th>
                 <th className="num">Acción</th>
@@ -361,15 +361,15 @@ export function QuotesList({
                             {QUOTE_STATUS_LABELS[q.status as QuoteStatus] ??
                               q.status}
                           </span>
-                          {q.linkedInvoice ? (
+                          {isAdmin && q.linkedInvoice ? (
                             <span className="badge badge-ok">
                               {q.linkedInvoice.ncfType}
                             </span>
-                          ) : q.status === "ACEPTADA" ? (
+                          ) : isAdmin && q.status === "ACEPTADA" ? (
                             <span className="badge badge-gold">P/ facturar</span>
                           ) : null}
                         </div>
-                        {q.linkedInvoice && (
+                        {isAdmin && q.linkedInvoice && (
                           <div
                             className="tabular"
                             style={{ fontSize: 11, color: "var(--ink-muted)", marginTop: 2 }}
@@ -495,7 +495,7 @@ export function QuotesList({
                             ≈ {formatDOP(q.dopEquivalent)} (@ {q.exchangeRate.toFixed(2)})
                           </div>
                         )}
-                        {q.linkedInvoice && (
+                        {isAdmin && q.linkedInvoice && (
                           <div style={{ marginTop: 2 }}>
                             <span className="badge badge-ok">{q.linkedInvoice.ncf}</span>
                           </div>

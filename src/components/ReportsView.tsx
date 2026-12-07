@@ -167,7 +167,7 @@ export function ReportsView({
       <div className="page-header no-print">
         <div>
           <div className="page-eyebrow">
-            Reportes comerciales y fiscales · Exportación
+            {isAdmin ? "Reportes comerciales y fiscales · Exportación" : "Reportes comerciales · Exportación"}
           </div>
           <h1 className="page-title">Reportes en CSV e impresión PDF</h1>
           <p className="page-subtitle">
@@ -293,15 +293,17 @@ export function ReportsView({
             </div>
             <div className="kpi-note">Aprobadas sobre el total</div>
           </div>
-          <div className="kpi-card accent-gold">
-            <div className="kpi-label">Facturación neta DOP</div>
-            <div className="kpi-value tabular">
-              {formatDOP(totalInvoicedDop)}
+          {isAdmin && (
+            <div className="kpi-card accent-gold">
+              <div className="kpi-label">Facturación neta DOP</div>
+              <div className="kpi-value tabular">
+                {formatDOP(totalInvoicedDop)}
+              </div>
+              <div className="kpi-note">
+                {activeInvoices.length} comprobantes activos (DEMO)
+              </div>
             </div>
-            <div className="kpi-note">
-              {activeInvoices.length} comprobantes activos (DEMO)
-            </div>
-          </div>
+          )}
         </section>
 
         <section style={{ marginBottom: 26 }}>
@@ -603,8 +605,9 @@ export function ReportsView({
           <div className="quote-doc-motto">
             <strong>{COMPANY_INFO.name}</strong> · RNC Emisor{" "}
             <span className="tabular">{COMPANY_INFO.rncFormatted}</span> ·
-            Reporte generado desde datos reales del sistema. Los e-CF serie E
-            mostrados son borradores simulados sin envío real a la DGII.
+            Reporte generado desde datos reales del sistema.
+            {isAdmin &&
+              " Los e-CF serie E mostrados son borradores simulados sin envío real a la DGII."}
           </div>
         </footer>
       </article>

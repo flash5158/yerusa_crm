@@ -30,13 +30,15 @@ interface DashboardViewProps {
 function ScopeDashboardContent({
   scope,
   isTeamView,
+  isAdmin,
 }: {
   scope: DashboardScopeMetrics;
   isTeamView: boolean;
+  isAdmin: boolean;
 }) {
   const [periodMode, setPeriodMode] = useState<"weekly" | "monthly">("weekly");
   const [chartMetric, setChartMetric] = useState<"invoiced" | "volume">(
-    "invoiced"
+    isAdmin ? "invoiced" : "volume"
   );
 
   const evolutionPoints: EvolutionPoint[] = useMemo(
@@ -85,17 +87,19 @@ function ScopeDashboardContent({
           </div>
         </div>
 
-        <div className="kpi-card">
-          <div className="kpi-label">Ingresos facturados del mes</div>
-          <div className="kpi-value tabular">
-            {formatDOP(scope.monthlySales)}
+        {isAdmin && (
+          <div className="kpi-card">
+            <div className="kpi-label">Ingresos facturados del mes</div>
+            <div className="kpi-value tabular">
+              {formatDOP(scope.monthlySales)}
+            </div>
+            <div className="kpi-note">
+              {scope.monthlyInvoiceCount}{" "}
+              {scope.monthlyInvoiceCount === 1 ? "comprobante" : "comprobantes"}{" "}
+              este mes · Acumulado {formatDOP(scope.totalInvoiced)}
+            </div>
           </div>
-          <div className="kpi-note">
-            {scope.monthlyInvoiceCount}{" "}
-            {scope.monthlyInvoiceCount === 1 ? "comprobante" : "comprobantes"}{" "}
-            este mes · Acumulado {formatDOP(scope.totalInvoiced)}
-          </div>
-        </div>
+        )}
 
         <div className="kpi-card accent-gold">
           <div className="kpi-label">Cotizaciones y seguimientos</div>
@@ -213,15 +217,17 @@ function ScopeDashboardContent({
                 </button>
               </div>
               <div className="segmented-control" role="tablist" aria-label="Métrica del gráfico">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={chartMetric === "invoiced"}
-                  className={`segmented-btn ${chartMetric === "invoiced" ? "active" : ""}`}
-                  onClick={() => setChartMetric("invoiced")}
-                >
-                  DOP
-                </button>
+                {isAdmin && (
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={chartMetric === "invoiced"}
+                    className={`segmented-btn ${chartMetric === "invoiced" ? "active" : ""}`}
+                    onClick={() => setChartMetric("invoiced")}
+                  >
+                    DOP
+                  </button>
+                )}
                 <button
                   type="button"
                   role="tab"
@@ -557,7 +563,7 @@ export function DashboardView({ user, summary }: DashboardViewProps) {
         </div>
       )}
 
-      <ScopeDashboardContent scope={currentScope} isTeamView={isTeamView} />
+      <ScopeDashboardContent scope={currentScope} isTeamView={isTeamView} isAdmin={user.role === "ADMIN"} />
 
       {/* Proyección y Ranking por vendedor: SOLO para ADMIN en pestaña Equipo */}
       {isTeamView && summary.team && (
