@@ -4,6 +4,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "./db";
 import type { SessionUser } from "./auth";
 import { SESSION_COOKIE_NAME, verifySessionToken } from "./session";
+import { listOnlineUserIds } from "./chat-presence";
 
 export type ChatMessageType = "TEXTO" | "FOTO" | "COTIZACION";
 
@@ -18,13 +19,21 @@ export interface ChatQuoteCard {
   total: number;
 }
 
+export interface ChatThreadReadItem {
+  userId: string;
+  lastReadAt: string;
+}
+
 export interface ChatThreadSummary {
   id: string;
   type: "DIRECTO" | "GRUPAL";
   title: string;
   subtitle: string;
+  participantId: string | null;
   participantName: string;
   participantActive: boolean;
+  participantOnline: boolean;
+  onlineCount: number;
   unreadCount: number;
   lastMessage: {
     id: string;
@@ -399,55 +408,70 @@ export async function listAuthorizedThreadsForUser(
     }
   }
 
+  const onlineUserIds = listOnlineUserIds();
+  const onlineUserSet = new Set(onlineUserIds);
+
   const summaries: ChatThreadSummary[] = threadsRaw.map((t) => {
     const unreadCount = unreadMap.get(t.id) ?? 0;
 
-      const isGroup = t.type === "GRUPAL";
-      const lastMsg = t.messages[0] ?? null;
+    const isGroup = t.type === "GRUPAL";
+    const lastMsg = t.messages[0] ?? null;
 
-      let title = "Equipo (grupal)";
-      let subtitle = "Canal grupal del equipo activo";
-      let participantName = "Equipo";
-      let participantActive = true;
+    let title = "Equipo (grupal)";
+    let subtitle = "Canal grupal del equipo activo";
+    let participantId: string | null = null;
+    let participantName = "Equipo";
+    let participantActive = true;
+    let participantOnline = onlineUserSet.size > 0;
+    let onlineCount = onlineUserSet.size;
 
-      if (!isGroup) {
-        if (user.role === "ADMIN") {
-          participantName = t.seller?.name ?? "Vendedor";
-          participantActive = t.seller?.active ?? false;
-          title = participantName;
-          subtitle = participantActive
-            ? "Conversación directa · Vendedor"
-            : "Conversación directa · Usuario inactivo";
-        } else {
-          participantName = t.admin?.name ?? "Carlos Lahoz (Dirección)";
-          participantActive = t.admin?.active ?? true;
-          title = participantName;
-          subtitle = "Conversación directa · Dirección";
-        }
+    if (!isGroup) {
+      if (user.role === "ADMIN") {
+        participantId = t.sellerId ?? t.seller?.id ?? null;
+        participantName = t.seller?.name ?? "Vendedor";
+        participantActive = t.seller?.active ?? false;
+        title = participantName;
+        subtitle = participantActive
+          ? "Conversación directa · Vendedor"
+          : "Conversación directa · Usuario inactivo";
+      } else {
+        participantId = t.adminId ?? t.admin?.id ?? null;
+        participantName = t.admin?.name ?? "Carlos Lahoz (Dirección)";
+        participantActive = t.admin?.active ?? true;
+        title = participantName;
+        subtitle = "Conversación directa · Dirección";
       }
+      participantOnline = Boolean(
+        participantId && participantActive && onlineUserSet.has(participantId)
+      );
+      onlineCount = participantOnline ? 1 : 0;
+    }
 
-      return {
-        id: t.id,
-        type: isGroup ? "GRUPAL" : "DIRECTO",
-        title,
-        subtitle,
-        participantName,
-        participantActive,
-        unreadCount,
-        lastMessage: lastMsg
-          ? {
-              id: lastMsg.id,
-              messageType: normalizeChatMessageType(lastMsg.messageType),
-              body: lastMsg.body,
-              quoteNumber: lastMsg.quote?.quoteNumber ?? null,
-              senderId: lastMsg.senderId,
-              senderName: lastMsg.sender.name,
-              createdAt: lastMsg.createdAt.toISOString(),
-            }
-          : null,
-        updatedAt: (lastMsg?.createdAt ?? t.updatedAt).toISOString(),
-      };
-    });
+    return {
+      id: t.id,
+      type: isGroup ? "GRUPAL" : "DIRECTO",
+      title,
+      subtitle,
+      participantId,
+      participantName,
+      participantActive,
+      participantOnline,
+      onlineCount,
+      unreadCount,
+      lastMessage: lastMsg
+        ? {
+            id: lastMsg.id,
+            messageType: normalizeChatMessageType(lastMsg.messageType),
+            body: lastMsg.body,
+            quoteNumber: lastMsg.quote?.quoteNumber ?? null,
+            senderId: lastMsg.senderId,
+            senderName: lastMsg.sender.name,
+            createdAt: lastMsg.createdAt.toISOString(),
+          }
+        : null,
+      updatedAt: (lastMsg?.createdAt ?? t.updatedAt).toISOString(),
+    };
+  });
 
   summaries.sort((a, b) => {
     if (a.type === "GRUPAL" && b.type !== "GRUPAL") return -1;

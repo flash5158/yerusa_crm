@@ -5,6 +5,7 @@ import Link from "next/link";
 import type {
   ChatMessageItem,
   ChatQuoteCard,
+  ChatThreadReadItem,
   ChatThreadSummary,
 } from "@/lib/chat";
 import {
@@ -89,6 +90,31 @@ function formatThreadLastMessagePreview(
   return lastMessage.body;
 }
 
+function formatDeleteMessagePreview(msg: ChatMessageItem): string {
+  const maxLen = 120;
+  const trimmedBody = msg.body.trim();
+  if (msg.messageType === "COTIZACION") {
+    const quoteLabel = msg.quote?.quoteNumber
+      ? `Cotización ${msg.quote.quoteNumber}`
+      : "Cotización";
+    if (!trimmedBody) return quoteLabel;
+    const combined = `${quoteLabel} · ${trimmedBody}`;
+    return combined.length > maxLen
+      ? `${combined.slice(0, maxLen).trimEnd()}…`
+      : combined;
+  }
+  if (msg.messageType === "FOTO") {
+    const label = trimmedBody ? `Foto · ${trimmedBody}` : "Foto adjunta";
+    return label.length > maxLen
+      ? `${label.slice(0, maxLen).trimEnd()}…`
+      : label;
+  }
+  if (!trimmedBody) return "(Mensaje vacío)";
+  return trimmedBody.length > maxLen
+    ? `${trimmedBody.slice(0, maxLen).trimEnd()}…`
+    : trimmedBody;
+}
+
 function getQuoteStatusBadge(status: string): {
   label: string;
   badgeClass: string;
@@ -100,15 +126,61 @@ function getQuoteStatusBadge(status: string): {
   };
 }
 
+function ChatReadTicks({ isRead }: { isRead: boolean }) {
+  const label = isRead ? "Leído" : "Enviado";
+  return (
+    <span
+      className={`chat-read-ticks ${isRead ? "is-read" : ""}`}
+      title={label}
+      aria-label={label}
+      role="img"
+    >
+      <svg
+        width="16"
+        height="11"
+        viewBox="0 0 18 12"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <path d="M1.5 6.5L4.8 9.8L11.2 2.4" />
+        <path d="M8.5 8.5L9.8 9.8L16.2 2.4" />
+      </svg>
+    </span>
+  );
+}
+
 export function ChatWorkspace({
   currentUser,
   initialThreads,
 }: ChatWorkspaceProps) {
+  const currentUserId = currentUser.id;
+  const isAdmin = currentUser.role === "ADMIN";
   const [threads, setThreads] = useState<ChatThreadSummary[]>(initialThreads);
   const [activeThreadId, setActiveThreadId] = useState<string>(
     initialThreads[0]?.id ?? ""
   );
   const [messages, setMessages] = useState<ChatMessageItem[]>([]);
+  const [readBy, setReadBy] = useState<ChatThreadReadItem[]>([]);
+  const [onlineUserIds, setOnlineUserIds] = useState<Set<string>>(() => {
+    const initialOnline = new Set<string>();
+    for (const th of initialThreads) {
+      if (
+        th.type === "DIRECTO" &&
+        th.participantActive &&
+        th.participantOnline &&
+        th.participantId
+      ) {
+        initialOnline.add(th.participantId);
+      }
+    }
+    return initialOnline;
+  });
+  const [hasPresenceSnapshot, setHasPresenceSnapshot] =
+    useState<boolean>(false);
   const [loadingMessages, setLoadingMessages] = useState<boolean>(true);
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
@@ -131,11 +203,17 @@ export function ChatWorkspace({
   const [loadingQuotes, setLoadingQuotes] = useState(false);
   const [quotesError, setQuotesError] = useState<string | null>(null);
 
+  // Confirmación de eliminación de mensajes (solo disponible para ADMIN,
+  // en línea con la autorización del endpoint DELETE).
+  const [deleteTarget, setDeleteTarget] = useState<ChatMessageItem | null>(null);
+  const [deletingMessage, setDeletingMessage] = useState(false);
+
   const messagesScrollRef = useRef<HTMLDivElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const activeThreadIdRef = useRef(activeThreadId);
   activeThreadIdRef.current = activeThreadId;
+  const readByThreadIdRef = useRef<string>("");
   const mobileShowThreadRef = useRef(mobileShowThread);
   mobileShowThreadRef.current = mobileShowThread;
   const syncQueueRef = useRef<Promise<void>>(Promise.resolve());
@@ -201,6 +279,18 @@ export function ChatWorkspace({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [quoteModalOpen]);
 
+  // Cerrar modal de confirmación de eliminación con Escape
+  useEffect(() => {
+    if (!deleteTarget) return;
+    function handleKeyDown(ev: KeyboardEvent) {
+      if (ev.key === "Escape" && !deletingMessage) {
+        setDeleteTarget(null);
+      }
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [deleteTarget, deletingMessage]);
+
   const notifyShellUnread = useCallback(() => {
     window.dispatchEvent(new CustomEvent("yerusa:chat-updated"));
   }, []);
@@ -217,7 +307,25 @@ export function ChatWorkspace({
         }
         const data = await res.json();
         if (Array.isArray(data.threads)) {
-          setThreads(data.threads);
+          const refreshedThreads = data.threads as ChatThreadSummary[];
+          setThreads(refreshedThreads);
+          // En modo polling (cuando SSE no está activo), refrescar presencia
+          // desde el estado real que reporta GET /api/chat/threads.
+          if (liveStatusRef.current !== "live") {
+            setOnlineUserIds((prev) => {
+              const next = new Set(prev);
+              for (const th of refreshedThreads) {
+                if (th.type === "DIRECTO" && th.participantId) {
+                  if (th.participantActive && th.participantOnline) {
+                    next.add(th.participantId);
+                  } else {
+                    next.delete(th.participantId);
+                  }
+                }
+              }
+              return next;
+            });
+          }
         }
         setThreadsError(null);
         notifyShellUnread();
@@ -233,7 +341,9 @@ export function ChatWorkspace({
   const loadThreadMessages = useCallback(
     async (threadId: string, markRead: boolean) => {
       if (!threadId) {
+        readByThreadIdRef.current = "";
         setMessages([]);
+        setReadBy([]);
         setLoadingMessages(false);
         return;
       }
@@ -252,6 +362,33 @@ export function ChatWorkspace({
         const data = await res.json();
         if (activeThreadIdRef.current !== threadId) return;
         setMessages(data.messages ?? []);
+        const incomingReadBy: ChatThreadReadItem[] = Array.isArray(data.readBy)
+          ? data.readBy
+          : [];
+        if (readByThreadIdRef.current !== threadId) {
+          readByThreadIdRef.current = threadId;
+          setReadBy(incomingReadBy);
+        } else {
+          setReadBy((prev) => {
+            const merged = new Map<string, string>();
+            for (const item of prev) {
+              merged.set(item.userId, item.lastReadAt);
+            }
+            for (const item of incomingReadBy) {
+              const existing = merged.get(item.userId);
+              if (
+                !existing ||
+                Date.parse(item.lastReadAt) > Date.parse(existing)
+              ) {
+                merged.set(item.userId, item.lastReadAt);
+              }
+            }
+            return Array.from(merged.entries()).map(([userId, lastReadAt]) => ({
+              userId,
+              lastReadAt,
+            }));
+          });
+        }
         setError(null);
         setErrorTarget(null);
         if (markRead) {
@@ -353,16 +490,113 @@ export function ChatWorkspace({
       liveStatusRef.current = "live";
       setLiveStatus("live");
     });
-    es.addEventListener("chat", (ev) => {
-      let threadIdFromEvent: string | undefined;
+    es.addEventListener("presence", (ev) => {
       try {
         const parsed = JSON.parse((ev as MessageEvent).data) as {
-          threadId?: string;
+          onlineUserIds?: unknown;
         };
-        threadIdFromEvent = parsed.threadId;
+        if (!Array.isArray(parsed.onlineUserIds)) return;
+        const validIds = parsed.onlineUserIds.filter(
+          (id): id is string => typeof id === "string" && id.length > 0
+        );
+        const nextOnline = new Set<string>(validIds);
+        setOnlineUserIds(nextOnline);
+        setHasPresenceSnapshot(true);
+        setThreads((prev) =>
+          prev.map((th) => {
+            if (th.type === "GRUPAL") {
+              return {
+                ...th,
+                participantOnline: nextOnline.size > 0,
+                onlineCount: nextOnline.size,
+              };
+            }
+            const isOnline = Boolean(
+              th.participantActive &&
+                th.participantId &&
+                nextOnline.has(th.participantId)
+            );
+            return {
+              ...th,
+              participantOnline: isOnline,
+              onlineCount: isOnline ? 1 : 0,
+            };
+          })
+        );
       } catch {
-        threadIdFromEvent = undefined;
+        // payload malformado
       }
+    });
+    es.addEventListener("chat", (ev) => {
+      let parsed: {
+        type?: string;
+        threadId?: string;
+        userId?: string;
+        lastReadAt?: string;
+      } = {};
+      try {
+        parsed = JSON.parse((ev as MessageEvent).data) as {
+          type?: string;
+          threadId?: string;
+          userId?: string;
+          lastReadAt?: string;
+        };
+      } catch {
+        parsed = {};
+      }
+
+      if (parsed.type === "thread_read") {
+        const readThreadId = parsed.threadId;
+        const readerUserId = parsed.userId;
+        const readerLastReadAt = parsed.lastReadAt;
+
+        if (
+          readThreadId &&
+          readThreadId === activeThreadIdRef.current &&
+          readerUserId &&
+          readerUserId !== currentUserId &&
+          readerLastReadAt
+        ) {
+          // Actualizar de inmediato el estado de lectura en memoria
+          readByThreadIdRef.current = readThreadId;
+          setReadBy((prev) => {
+            const idx = prev.findIndex((item) => item.userId === readerUserId);
+            if (idx === -1) {
+              return [
+                ...prev,
+                { userId: readerUserId, lastReadAt: readerLastReadAt },
+              ];
+            }
+            const prevMs = Date.parse(prev[idx].lastReadAt);
+            const nextMs = Date.parse(readerLastReadAt);
+            if (
+              !Number.isNaN(prevMs) &&
+              !Number.isNaN(nextMs) &&
+              nextMs <= prevMs
+            ) {
+              return prev;
+            }
+            const next = [...prev];
+            next[idx] = { userId: readerUserId, lastReadAt: readerLastReadAt };
+            return next;
+          });
+
+          // Refrescar el hilo activo sin markRead para sincronizar con la BD
+          void runSerializedSync(async () => {
+            if (activeThreadIdRef.current === readThreadId) {
+              await loadThreadMessages(readThreadId, false);
+            }
+          });
+        } else if (readerUserId === currentUserId) {
+          // Si otra pestaña del mismo usuario marcó lectura, refrescar no leídos
+          void runSerializedSync(async () => {
+            await refreshThreads(true);
+          });
+        }
+        return;
+      }
+
+      const threadIdFromEvent = parsed.threadId;
       void runSerializedSync(async () => {
         const currentThreadId = activeThreadIdRef.current;
         const shouldMarkRead = canMarkActiveThreadRead();
@@ -380,6 +614,7 @@ export function ChatWorkspace({
     es.onerror = () => {
       liveStatusRef.current = "polling";
       setLiveStatus("polling");
+      setHasPresenceSnapshot(false);
     };
 
     const interval = setInterval(() => {
@@ -405,6 +640,7 @@ export function ChatWorkspace({
     };
   }, [
     canMarkActiveThreadRead,
+    currentUserId,
     loadThreadMessages,
     refreshThreads,
     runSerializedSync,
@@ -414,8 +650,13 @@ export function ChatWorkspace({
     setError(null);
     setErrorTarget(null);
     setPendingQuote(null);
+    if (!deletingMessage) {
+      setDeleteTarget(null);
+    }
     if (threadId !== activeThreadId) {
+      readByThreadIdRef.current = "";
       setMessages([]);
+      setReadBy([]);
       setLoadingMessages(true);
     }
     forceScrollRef.current = true;
@@ -528,6 +769,83 @@ export function ChatWorkspace({
     }
   }
 
+  function handleRequestDeleteMessage(msg: ChatMessageItem) {
+    if (!isAdmin || deletingMessage) return;
+    setDeleteTarget(msg);
+  }
+
+  async function handleConfirmDeleteMessage() {
+    if (!isAdmin || !deleteTarget || deletingMessage) return;
+    const target = deleteTarget;
+    const threadId = target.threadId || activeThreadId;
+    if (!threadId) return;
+
+    setDeletingMessage(true);
+    setError(null);
+    setErrorTarget(null);
+
+    try {
+      const res = await fetch(
+        `/api/chat/threads/${encodeURIComponent(threadId)}/messages/${encodeURIComponent(target.id)}`,
+        { method: "DELETE" }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(data.error || "No se pudo eliminar el mensaje.");
+        setErrorTarget("send");
+        setDeleteTarget(null);
+        return;
+      }
+
+      setMessages((prev) => prev.filter((m) => m.id !== target.id));
+      setDeleteTarget(null);
+      await runSerializedSync(() => refreshThreads(true));
+    } catch {
+      setError("Error de conexión al eliminar el mensaje.");
+      setErrorTarget("send");
+      setDeleteTarget(null);
+    } finally {
+      setDeletingMessage(false);
+    }
+  }
+
+  const isDirectThreadOnline = useCallback(
+    (th: ChatThreadSummary): boolean => {
+      if (th.type !== "DIRECTO" || !th.participantActive) return false;
+      if (liveStatus === "live" && hasPresenceSnapshot && th.participantId) {
+        return onlineUserIds.has(th.participantId);
+      }
+      return th.participantOnline;
+    },
+    [hasPresenceSnapshot, liveStatus, onlineUserIds]
+  );
+
+  // Regla de lectura: un mensaje propio está leído si al menos un otro
+  // participante tiene lastReadAt >= createdAt (en DIRECTO el otro usuario;
+  // en GRUPAL al menos un compañero).
+  const maxOtherReadMs = useMemo(() => {
+    let max = -Infinity;
+    for (const item of readBy) {
+      if (item.userId === currentUserId) continue;
+      const ms = Date.parse(item.lastReadAt);
+      if (!Number.isNaN(ms) && ms > max) {
+        max = ms;
+      }
+    }
+    return max;
+  }, [readBy, currentUserId]);
+
+  const activeThreadOnline = activeThread
+    ? isDirectThreadOnline(activeThread)
+    : false;
+
+  const activeGroupOnlineCount =
+    activeThread && activeThread.type === "GRUPAL"
+      ? liveStatus === "live" && hasPresenceSnapshot
+        ? onlineUserIds.size
+        : activeThread.onlineCount
+      : 0;
+
   const totalUnread = useMemo(
     () => threads.reduce((sum, t) => sum + t.unreadCount, 0),
     [threads]
@@ -620,6 +938,7 @@ export function ChatWorkspace({
             ) : (
               threads.map((th) => {
                 const isActive = th.id === activeThreadId;
+                const isOnline = isDirectThreadOnline(th);
                 return (
                   <button
                     key={th.id}
@@ -640,8 +959,9 @@ export function ChatWorkspace({
                       {th.type === "DIRECTO" && (
                         <span
                           className={`chat-presence-dot ${
-                            th.participantActive ? "" : "is-offline"
+                            isOnline ? "" : "is-offline"
                           }`}
+                          title={isOnline ? "En línea" : "Desconectado"}
                         />
                       )}
                     </span>
@@ -704,14 +1024,38 @@ export function ChatWorkspace({
                     {activeThread.type === "DIRECTO" && (
                       <span
                         className={`chat-presence-dot ${
-                          activeThread.participantActive ? "" : "is-offline"
+                          activeThreadOnline ? "" : "is-offline"
                         }`}
+                        title={activeThreadOnline ? "En línea" : "Desconectado"}
                       />
                     )}
                   </span>
                   <div className="chat-conv-identity">
                     <div className="chat-conv-title">{activeThread.title}</div>
-                    <div className="chat-conv-sub">{activeThread.subtitle}</div>
+                    <div className="chat-conv-sub">
+                      <span className="chat-conv-sub-text">
+                        {activeThread.subtitle}
+                      </span>
+                      {activeThread.type === "DIRECTO" && activeThreadOnline && (
+                        <span className="chat-conv-online-status">
+                          <span
+                            className="chat-conv-online-dot"
+                            aria-hidden="true"
+                          />
+                          en línea
+                        </span>
+                      )}
+                      {activeThread.type === "GRUPAL" &&
+                        activeGroupOnlineCount > 0 && (
+                          <span className="chat-conv-online-status">
+                            <span
+                              className="chat-conv-online-dot"
+                              aria-hidden="true"
+                            />
+                            {activeGroupOnlineCount} en línea
+                          </span>
+                        )}
+                    </div>
                   </div>
                 </div>
 
@@ -773,8 +1117,13 @@ export function ChatWorkspace({
                           <span>{group.label}</span>
                         </div>
                         {group.items.map((msg) => {
-                          const isMine = msg.senderId === currentUser.id;
+                          const isMine = msg.senderId === currentUserId;
                           const timeLabel = formatTimeDO(msg.createdAt);
+                          const msgCreatedMs = Date.parse(msg.createdAt);
+                          const isReadByOther =
+                            isMine &&
+                            !Number.isNaN(msgCreatedMs) &&
+                            maxOtherReadMs >= msgCreatedMs;
                           const hasPhoto =
                             msg.messageType === "FOTO" && Boolean(msg.imageData);
                           const hasQuote = msg.messageType === "COTIZACION";
@@ -794,8 +1143,39 @@ export function ChatWorkspace({
                                   isMine ? "is-mine" : "is-other"
                                 } ${hasPhoto || hasQuote ? "has-attachment" : ""}`}
                               >
-                                <div className="chat-bubble-sender">
-                                  {isMine ? "Tú" : msg.senderName}
+                                <div className="chat-bubble-head">
+                                  <div className="chat-bubble-sender">
+                                    {isMine ? "Tú" : msg.senderName}
+                                  </div>
+                                  {isAdmin && (
+                                    <button
+                                      type="button"
+                                      className="chat-msg-delete-btn"
+                                      aria-label="Eliminar mensaje"
+                                      title="Eliminar mensaje"
+                                      onClick={() =>
+                                        handleRequestDeleteMessage(msg)
+                                      }
+                                    >
+                                      <svg
+                                        width="14"
+                                        height="14"
+                                        viewBox="0 0 24 24"
+                                        fill="none"
+                                        stroke="currentColor"
+                                        strokeWidth="2"
+                                        strokeLinecap="round"
+                                        strokeLinejoin="round"
+                                        aria-hidden="true"
+                                      >
+                                        <polyline points="3 6 5 6 21 6" />
+                                        <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                                        <path d="M10 11v6" />
+                                        <path d="M14 11v6" />
+                                        <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
+                                      </svg>
+                                    </button>
+                                  )}
                                 </div>
 
                                 {hasPhoto && msg.imageData && (
@@ -858,14 +1238,23 @@ export function ChatWorkspace({
                                       aria-hidden="true"
                                     >
                                       {timeLabel}
+                                      {isMine && (
+                                        <span className="chat-read-ticks-spacer" />
+                                      )}
                                     </span>
                                     <span className="chat-bubble-time tabular">
-                                      {timeLabel}
+                                      <span>{timeLabel}</span>
+                                      {isMine && (
+                                        <ChatReadTicks isRead={isReadByOther} />
+                                      )}
                                     </span>
                                   </div>
                                 ) : (
                                   <div className="chat-bubble-media-time tabular">
-                                    {timeLabel}
+                                    <span>{timeLabel}</span>
+                                    {isMine && (
+                                      <ChatReadTicks isRead={isReadByOther} />
+                                    )}
                                   </div>
                                 )}
                               </div>
@@ -1121,6 +1510,85 @@ export function ChatWorkspace({
                     );
                   })
                 )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal de confirmación para eliminar mensaje (solo ADMIN) */}
+      {isAdmin && deleteTarget && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="chat-delete-msg-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !deletingMessage) {
+              setDeleteTarget(null);
+            }
+          }}
+        >
+          <div className="modal-card">
+            <div className="modal-header">
+              <div>
+                <h2 id="chat-delete-msg-title" className="card-title">
+                  Eliminar mensaje
+                </h2>
+                <p className="chat-modal-subtitle">
+                  Esta acción eliminará el mensaje de forma permanente.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="btn btn-outline btn-sm chat-modal-close-btn"
+                aria-label="Cerrar confirmación de eliminación"
+                disabled={deletingMessage}
+                onClick={() => setDeleteTarget(null)}
+              >
+                Cerrar
+              </button>
+            </div>
+
+            <div className="modal-body">
+              <p className="modal-lead">
+                ¿Seguro que deseas eliminar este mensaje del chat?
+              </p>
+
+              <div className="confirm-preview-box">
+                <div className="confirm-preview-meta">
+                  <strong>
+                    {deleteTarget.senderId === currentUserId
+                      ? "Tú"
+                      : deleteTarget.senderName}
+                  </strong>
+                  <span className="tabular">
+                    {formatDateSeparatorDO(deleteTarget.createdAt)} ·{" "}
+                    {formatTimeDO(deleteTarget.createdAt)}
+                  </span>
+                </div>
+                <p className="confirm-preview-text">
+                  {formatDeleteMessagePreview(deleteTarget)}
+                </p>
+              </div>
+
+              <div className="modal-actions">
+                <button
+                  type="button"
+                  className="btn btn-outline"
+                  disabled={deletingMessage}
+                  onClick={() => setDeleteTarget(null)}
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-danger"
+                  disabled={deletingMessage}
+                  onClick={() => void handleConfirmDeleteMessage()}
+                >
+                  {deletingMessage ? "Eliminando..." : "Eliminar"}
+                </button>
               </div>
             </div>
           </div>

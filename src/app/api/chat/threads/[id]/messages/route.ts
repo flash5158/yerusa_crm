@@ -9,6 +9,7 @@ import {
   requireChatApiAuth,
   type ChatMessageItem,
   type ChatMessageType,
+  type ChatThreadReadItem,
 } from "@/lib/chat";
 
 export const dynamic = "force-dynamic";
@@ -56,6 +57,14 @@ export async function GET(
   });
   const messagesRaw = messagesRawDesc.reverse();
 
+  // Lecturas registradas en este hilo (sirven tanto para detectar cambio de
+  // lastReadAt del usuario actual como para devolver readBy de los demás).
+  const existingReads = await prisma.chatThreadRead.findMany({
+    where: { threadId: thread.id },
+    select: { userId: true, lastReadAt: true },
+  });
+  const prevOwnRead = existingReads.find((r) => r.userId === user.id) ?? null;
+
   if (markRead) {
     // N-07: lastReadAt es el último mensaje realmente leído (el más
     // reciente de los devueltos), no "ahora": un mensaje que llegue entre la
@@ -77,8 +86,29 @@ export async function GET(
           lastReadAt: lastRead.createdAt,
         },
       });
+
+      const prevReadMs = prevOwnRead?.lastReadAt.getTime() ?? null;
+      const nextReadMs = lastRead.createdAt.getTime();
+      if (prevReadMs === null || prevReadMs !== nextReadMs) {
+        emitChatEvent({
+          type: "thread_read",
+          threadId: thread.id,
+          threadType: thread.type === "GRUPAL" ? "GRUPAL" : "DIRECTO",
+          adminId: thread.adminId,
+          sellerId: thread.sellerId,
+          userId: user.id,
+          lastReadAt: lastRead.createdAt.toISOString(),
+        });
+      }
     }
   }
+
+  const readBy: ChatThreadReadItem[] = existingReads
+    .filter((r) => r.userId !== user.id)
+    .map((r) => ({
+      userId: r.userId,
+      lastReadAt: r.lastReadAt.toISOString(),
+    }));
 
   const messages: ChatMessageItem[] = messagesRaw.map((m) => {
     const formatted = formatChatMessageItem(m);
@@ -108,6 +138,7 @@ export async function GET(
             : thread.admin?.name ?? "Carlos Lahoz (Dirección)",
     },
     messages,
+    readBy,
   });
 }
 
