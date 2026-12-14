@@ -35,6 +35,7 @@ export interface ReportClientRow {
 export interface ReportQuoteRow {
   id: string;
   quoteNumber: string;
+  orderNumber: string | null;
   issueDate: string;
   status: string;
   currency: string;
@@ -73,6 +74,45 @@ interface ReportsViewProps {
   teamProjection?: FinancialProjection | null;
 }
 
+type ReportPeriodKey = "ALL" | "THIS_MONTH" | "LAST_30_DAYS" | "PREV_MONTH" | "THIS_YEAR";
+
+function toIsoDateOnly(d: Date): string {
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const dd = String(d.getDate()).padStart(2, "0");
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+function getPeriodRange(period: ReportPeriodKey): { from: string | null; to: string | null; label: string } {
+  const now = new Date();
+  if (period === "THIS_MONTH") {
+    const start = new Date(now.getFullYear(), now.getMonth(), 1);
+    return { from: toIsoDateOnly(start), to: toIsoDateOnly(now), label: "Este mes" };
+  }
+  if (period === "LAST_30_DAYS") {
+    const start = new Date(now.getTime() - 29 * 24 * 60 * 60 * 1000);
+    return { from: toIsoDateOnly(start), to: toIsoDateOnly(now), label: "Últimos 30 días" };
+  }
+  if (period === "PREV_MONTH") {
+    const start = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+    const end = new Date(now.getFullYear(), now.getMonth(), 0);
+    return { from: toIsoDateOnly(start), to: toIsoDateOnly(end), label: "Mes anterior" };
+  }
+  if (period === "THIS_YEAR") {
+    const start = new Date(now.getFullYear(), 0, 1);
+    return { from: toIsoDateOnly(start), to: toIsoDateOnly(now), label: `Año ${now.getFullYear()}` };
+  }
+  return { from: null, to: null, label: "Todo el histórico" };
+}
+
+function isInDateRange(isoDate: string, from: string | null, to: string | null): boolean {
+  if (!from && !to) return true;
+  const day = isoDate.slice(0, 10);
+  if (from && day < from) return false;
+  if (to && day > to) return false;
+  return true;
+}
+
 export function ReportsView({
   clients,
   quotes,
@@ -86,29 +126,41 @@ export function ReportsView({
   const [selectedVendorId, setSelectedVendorId] = useState<string>(
     isAdmin ? "ALL" : currentUser.id
   );
+  const [period, setPeriod] = useState<ReportPeriodKey>("ALL");
+
+  const periodRange = useMemo(() => getPeriodRange(period), [period]);
 
   const scopedClients = useMemo(
     () =>
-      selectedVendorId === "ALL"
-        ? clients
-        : clients.filter((c) => c.assignedToId === selectedVendorId),
-    [clients, selectedVendorId]
+      clients.filter((c) => {
+        if (selectedVendorId !== "ALL" && c.assignedToId !== selectedVendorId) {
+          return false;
+        }
+        return isInDateRange(c.createdAt, periodRange.from, periodRange.to);
+      }),
+    [clients, selectedVendorId, periodRange]
   );
 
   const scopedQuotes = useMemo(
     () =>
-      selectedVendorId === "ALL"
-        ? quotes
-        : quotes.filter((q) => q.assignedToId === selectedVendorId),
-    [quotes, selectedVendorId]
+      quotes.filter((q) => {
+        if (selectedVendorId !== "ALL" && q.assignedToId !== selectedVendorId) {
+          return false;
+        }
+        return isInDateRange(q.issueDate, periodRange.from, periodRange.to);
+      }),
+    [quotes, selectedVendorId, periodRange]
   );
 
   const scopedInvoices = useMemo(
     () =>
-      selectedVendorId === "ALL"
-        ? invoices
-        : invoices.filter((inv) => inv.assignedToId === selectedVendorId),
-    [invoices, selectedVendorId]
+      invoices.filter((inv) => {
+        if (selectedVendorId !== "ALL" && inv.assignedToId !== selectedVendorId) {
+          return false;
+        }
+        return isInDateRange(inv.issueDate, periodRange.from, periodRange.to);
+      }),
+    [invoices, selectedVendorId, periodRange]
   );
 
   const activePipelineDop = useMemo(
@@ -142,18 +194,21 @@ export function ReportsView({
   );
 
   const exportUrl = useMemo(() => {
+    const params = new URLSearchParams();
+    params.set("formato", "csv");
     if (!isAdmin) {
-      return `/api/reports/export?scope=vendedor&userId=${encodeURIComponent(
-        currentUser.id
-      )}&formato=csv`;
+      params.set("scope", "vendedor");
+      params.set("userId", currentUser.id);
+    } else if (selectedVendorId === "ALL") {
+      params.set("scope", "equipo");
+    } else {
+      params.set("scope", "vendedor");
+      params.set("userId", selectedVendorId);
     }
-    if (selectedVendorId === "ALL") {
-      return "/api/reports/export?scope=equipo&formato=csv";
-    }
-    return `/api/reports/export?scope=vendedor&userId=${encodeURIComponent(
-      selectedVendorId
-    )}&formato=csv`;
-  }, [isAdmin, currentUser.id, selectedVendorId]);
+    if (periodRange.from) params.set("from", periodRange.from);
+    if (periodRange.to) params.set("to", periodRange.to);
+    return `/api/reports/export?${params.toString()}`;
+  }, [isAdmin, currentUser.id, selectedVendorId, periodRange]);
 
   const scopeTitle = useMemo(() => {
     if (!isAdmin) return `Cartera personal de ${currentUser.name}`;
@@ -190,10 +245,10 @@ export function ReportsView({
         </div>
       </div>
 
-      {isAdmin && (
-        <div className="filter-bar card no-print">
-          <div className="filter-bar-inner">
-            <div className="field-group" style={{ minWidth: 280 }}>
+      <div className="filter-bar card no-print">
+        <div className="filter-bar-inner">
+          {isAdmin && (
+            <div className="field-group" style={{ minWidth: 260 }}>
               <label htmlFor="rep-vendor" className="field-label">
                 Alcance del reporte
               </label>
@@ -211,14 +266,47 @@ export function ReportsView({
                 ))}
               </select>
             </div>
-            <div className="filter-summary">
-              <span>
-                El archivo CSV y la vista PDF respetan exactamente este alcance.
-              </span>
-            </div>
+          )}
+
+          <div className="field-group" style={{ minWidth: 200 }}>
+            <label htmlFor="rep-period" className="field-label">
+              Período
+            </label>
+            <select
+              id="rep-period"
+              className="field-input"
+              value={period}
+              onChange={(e) => setPeriod(e.target.value as ReportPeriodKey)}
+            >
+              <option value="ALL">Todo el histórico</option>
+              <option value="THIS_MONTH">Este mes</option>
+              <option value="LAST_30_DAYS">Últimos 30 días</option>
+              <option value="PREV_MONTH">Mes anterior</option>
+              <option value="THIS_YEAR">Este año</option>
+            </select>
+          </div>
+
+          {(period !== "ALL" || (isAdmin && selectedVendorId !== "ALL")) && (
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              style={{ alignSelf: "flex-end" }}
+              onClick={() => {
+                setPeriod("ALL");
+                if (isAdmin) setSelectedVendorId("ALL");
+              }}
+            >
+              Limpiar filtros
+            </button>
+          )}
+
+          <div className="filter-summary">
+            <span>
+              El archivo CSV y la vista PDF respetan exactamente este alcance y período.
+            </span>
           </div>
         </div>
-      )}
+      </div>
 
       {/* Hoja imprimible elegante con membrete Yerusa Traveler's */}
       <article className="quote-document-sheet">
@@ -259,7 +347,10 @@ export function ReportsView({
                 <strong>Responsable:</strong> {currentUser.name}
               </div>
               <div>
-                <strong>Moneda:</strong> DOP · ITBIS 18%
+                <strong>Período:</strong> {periodRange.label}
+              </div>
+              <div>
+                <strong>Moneda:</strong> DOP / USD · ITBIS 18%
               </div>
             </div>
           </div>
@@ -300,7 +391,7 @@ export function ReportsView({
                 {formatDOP(totalInvoicedDop)}
               </div>
               <div className="kpi-note">
-                {activeInvoices.length} comprobantes activos (borradores)
+                {activeInvoices.length} comprobantes activos (DEMO)
               </div>
             </div>
           )}
@@ -425,9 +516,14 @@ export function ReportsView({
                 scopedQuotes.map((q) => (
                   <tr key={q.id}>
                     <td style={{ fontWeight: 600 }}>
-                      <Link href={`/cotizaciones/${q.id}`}>
-                        {q.quoteNumber}
+                      <Link href={`/cotizaciones/${q.id}`} className="tabular">
+                        {q.orderNumber ?? q.quoteNumber}
                       </Link>
+                      {q.orderNumber && (
+                        <div style={{ fontSize: 11, color: "var(--ink-muted)", fontWeight: 400 }} className="tabular">
+                          {q.quoteNumber}
+                        </div>
+                      )}
                     </td>
                     <td className="tabular">{formatDateDO(q.issueDate)}</td>
                     <td>{q.clientName}</td>
@@ -471,7 +567,7 @@ export function ReportsView({
                         href={`/cotizaciones/${q.id}`}
                         className="mobile-data-card-title tabular"
                       >
-                        {q.quoteNumber}
+                        {q.orderNumber ?? q.quoteNumber}
                       </Link>
                       <span className="badge badge-info">
                         {QUOTE_STATUS_LABELS[q.status as QuoteStatus] ?? q.status}
@@ -509,7 +605,7 @@ export function ReportsView({
         {isAdmin && (
           <section style={{ marginBottom: 18 }}>
             <div className="quote-doc-section-label">
-              3. Comprobantes fiscales DGII — Borradores ({scopedInvoices.length})
+              3. Comprobantes fiscales DGII — DEMO ({scopedInvoices.length})
             </div>
           <div className="table-wrap desktop-table-only">
           <table className="quote-doc-table">
@@ -607,7 +703,7 @@ export function ReportsView({
             <span className="tabular">{COMPANY_INFO.rncFormatted}</span> ·
             Reporte generado desde datos reales del sistema.
             {isAdmin &&
-              " Los e-CF serie E mostrados son borradores guardados, sin envío a la DGII."}
+              " Los e-CF serie E mostrados son borradores simulados sin envío real a la DGII."}
           </div>
         </footer>
       </article>

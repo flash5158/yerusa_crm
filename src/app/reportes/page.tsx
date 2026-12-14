@@ -8,7 +8,7 @@ import {
   type ReportQuoteRow,
 } from "@/components/ReportsView";
 import { round2 } from "@/lib/constants";
-import { computeFinancialProjection, netInvoiceTotal } from "@/lib/dashboard";
+import { computeFinancialProjection } from "@/lib/dashboard";
 
 export const dynamic = "force-dynamic";
 
@@ -47,8 +47,6 @@ export default async function ReportsPage() {
                 assignedTo: { select: { name: true } },
               },
             },
-            // AUD-03: notas de crédito para la proyección neta.
-            creditNotes: { select: { totalAmount: true } },
           },
         })
       : Promise.resolve([]),
@@ -81,6 +79,7 @@ export default async function ReportsPage() {
     return {
       id: q.id,
       quoteNumber: q.quoteNumber,
+      orderNumber: q.orderNumber,
       issueDate: q.issueDate.toISOString(),
       status: q.status,
       currency: q.currency,
@@ -111,9 +110,8 @@ export default async function ReportsPage() {
 
   const teamProjection = isAdmin
     ? computeFinancialProjection({
-        // AUD-03: la proyección parte del ingreso NETO de notas de crédito.
         invoices: invoicesRaw.map((inv) => ({
-          total: netInvoiceTotal(inv),
+          total: inv.total,
           status: inv.status,
           isDemo: inv.isDemo,
           issueDate: inv.issueDate,

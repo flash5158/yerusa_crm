@@ -1,14 +1,6 @@
-import "server-only";
 import { prisma } from "./db";
 import { activityOwnerScope, type SessionUser } from "./auth";
-import {
-  PIPELINE_STAGES,
-  RD_TIME_ZONE,
-  getRdDateParts,
-  rdMidnightUtc,
-  type PipelineStage,
-  round2,
-} from "./constants";
+import { PIPELINE_STAGES, type PipelineStage, round2 } from "./constants";
 
 export interface StageMetric {
   stage: PipelineStage;
@@ -187,21 +179,17 @@ export interface DashboardSummary {
 }
 
 function startOfWeekMonday(date: Date): Date {
-  // NEW-DATE-02: la semana empieza el lunes en fecha RD, no en fecha del
-  // servidor: se calcula el día de semana sobre la fecha RD y se devuelve
-  // la medianoche RD (04:00 UTC) de ese lunes.
-  const { year, month, day } = getRdDateParts(date);
-  const probe = new Date(Date.UTC(year, month - 1, day, 12, 0, 0, 0));
-  const weekday = probe.getUTCDay();
-  const diff = weekday === 0 ? -6 : 1 - weekday;
-  return rdMidnightUtc(year, month, day + diff);
+  const d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  const day = d.getDay();
+  const diff = day === 0 ? -6 : 1 - day;
+  d.setDate(d.getDate() + diff);
+  return d;
 }
 
 function formatShortDayMonth(date: Date): string {
   return new Intl.DateTimeFormat("es-DO", {
     day: "2-digit",
     month: "short",
-    timeZone: RD_TIME_ZONE,
   })
     .format(date)
     .replace(".", "");
@@ -211,28 +199,9 @@ function formatShortMonthYear(date: Date): string {
   return new Intl.DateTimeFormat("es-DO", {
     month: "short",
     year: "2-digit",
-    timeZone: RD_TIME_ZONE,
   })
     .format(date)
     .replace(".", "");
-}
-
-/**
- * AUD-03: ingreso neto de una factura = total menos notas de crédito.
- * Se descuentan TODAS las notas de crédito de la factura, con el mismo
- * criterio que el tope acumulado de la ruta de notas de crédito (que suma
- * todas sin filtrar por estado): al crearse ya consumen numeración NCF y
- * reducen lo acreditable, así que también reducen el ingreso del mes.
- */
-export function netInvoiceTotal(inv: {
-  total: number;
-  creditNotes?: Array<{ totalAmount: number }>;
-}): number {
-  const credited = (inv.creditNotes ?? []).reduce(
-    (sum, cn) => sum + cn.totalAmount,
-    0
-  );
-  return round2(inv.total - credited);
 }
 
 function computeConversionRates(
@@ -312,7 +281,6 @@ interface RawScopeData {
     ncfType: string;
     buyerName: string;
     total: number;
-    netTotal: number;
     status: string;
     isElectronic: boolean;
     isRfce: boolean;
@@ -332,12 +300,8 @@ interface RawScopeData {
 }
 
 function buildScopeMetrics(data: RawScopeData, now: Date): DashboardScopeMetrics {
-  // NEW-DATE-02: el mes en curso empieza a las 00:00 RD (04:00 UTC), no a
-  // medianoche del servidor: ventas entre las 20:00 y las 23:59 RD ya no
-  // caen en el mes siguiente.
-  const rdNow = getRdDateParts(now);
-  const monthStart = rdMidnightUtc(rdNow.year, rdNow.month, 1);
-  const nextMonthStart = rdMidnightUtc(rdNow.year, rdNow.month + 1, 1);
+  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+  const nextMonthStart = new Date(now.getFullYear(), now.getMonth() + 1, 1);
 
   const stageMap = new Map<PipelineStage, { count: number; value: number }>();
   for (const s of PIPELINE_STAGES) {
@@ -388,13 +352,11 @@ function buildScopeMetrics(data: RawScopeData, now: Date): DashboardScopeMetrics
   const monthlyInvoices = activeInvoices.filter(
     (inv) => inv.issueDate >= monthStart && inv.issueDate < nextMonthStart
   );
-  // AUD-03: las ventas del mes y el total facturado son NETOS de notas de
-  // crédito parciales; antes sumaban el total bruto de la factura.
   const monthlySales = round2(
-    monthlyInvoices.reduce((acc, inv) => acc + inv.netTotal, 0)
+    monthlyInvoices.reduce((acc, inv) => acc + inv.total, 0)
   );
   const totalInvoiced = round2(
-    activeInvoices.reduce((acc, inv) => acc + inv.netTotal, 0)
+    activeInvoices.reduce((acc, inv) => acc + inv.total, 0)
   );
 
   const quotesSentCount = data.quotes.filter(
@@ -464,10 +426,10 @@ function buildScopeMetrics(data: RawScopeData, now: Date): DashboardScopeMetrics
   const currentWeekStart = startOfWeekMonday(now);
   const weeklyEvolution: EvolutionPoint[] = [];
   for (let i = 11; i >= 0; i--) {
-    // Aritmética en milisegundos sobre medianoche RD: `setDate` local
-    // dependería de la TZ del servidor.
-    const wkStart = new Date(currentWeekStart.getTime() - i * 7 * 86400000);
-    const wkEnd = new Date(wkStart.getTime() + 7 * 86400000);
+    const wkStart = new Date(currentWeekStart);
+    wkStart.setDate(wkStart.getDate() - i * 7);
+    const wkEnd = new Date(wkStart);
+    wkEnd.setDate(wkEnd.getDate() + 7);
     const wkEndDisplay = new Date(wkEnd.getTime() - 1);
 
     const newClients = data.clients.filter(
@@ -496,7 +458,7 @@ function buildScopeMetrics(data: RawScopeData, now: Date): DashboardScopeMetrics
     const invoicedDop = round2(
       activeInvoices
         .filter((inv) => inv.issueDate >= wkStart && inv.issueDate < wkEnd)
-        .reduce((acc, inv) => acc + inv.netTotal, 0)
+        .reduce((acc, inv) => acc + inv.total, 0)
     );
 
     weeklyEvolution.push({
@@ -513,12 +475,8 @@ function buildScopeMetrics(data: RawScopeData, now: Date): DashboardScopeMetrics
   // Evolución últimos 6 meses
   const monthlyEvolution: EvolutionPoint[] = [];
   for (let i = 5; i >= 0; i--) {
-    // NEW-DATE-02: los cortes mensuales son medianoche RD (04:00 UTC).
-    const monthIndex = rdNow.year * 12 + (rdNow.month - 1) - i;
-    const mYear = Math.floor(monthIndex / 12);
-    const mMonth = (monthIndex % 12) + 1;
-    const mStart = rdMidnightUtc(mYear, mMonth, 1);
-    const mEnd = rdMidnightUtc(mYear, mMonth + 1, 1);
+    const mStart = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    const mEnd = new Date(mStart.getFullYear(), mStart.getMonth() + 1, 1);
 
     const newClients = data.clients.filter(
       (c) => c.createdAt >= mStart && c.createdAt < mEnd
@@ -546,17 +504,16 @@ function buildScopeMetrics(data: RawScopeData, now: Date): DashboardScopeMetrics
     const invoicedDop = round2(
       activeInvoices
         .filter((inv) => inv.issueDate >= mStart && inv.issueDate < mEnd)
-        .reduce((acc, inv) => acc + inv.netTotal, 0)
+        .reduce((acc, inv) => acc + inv.total, 0)
     );
 
     const label = formatShortMonthYear(mStart);
     monthlyEvolution.push({
-      key: `${mYear}-${String(mMonth).padStart(2, "0")}`,
+      key: `${mStart.getFullYear()}-${String(mStart.getMonth() + 1).padStart(2, "0")}`,
       label: label.charAt(0).toUpperCase() + label.slice(1),
       rangeHint: new Intl.DateTimeFormat("es-DO", {
         month: "long",
         year: "numeric",
-        timeZone: RD_TIME_ZONE,
       }).format(mStart),
       newClients,
       closedClients: closedIds.size,
@@ -635,16 +592,14 @@ export function computeFinancialProjection(params: {
     const d =
       typeof inv.issueDate === "string" ? new Date(inv.issueDate) : inv.issueDate;
     if (Number.isNaN(d.getTime())) continue;
-    // NEW-DATE-02: la clave YYYY-MM es la del mes RD, no la del servidor.
-    const rdParts = getRdDateParts(d);
-    const key = `${rdParts.year}-${String(rdParts.month).padStart(2, "0")}`;
+    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
     const existing = monthBuckets.get(key);
     if (existing) {
       existing.invoicedDop = round2(existing.invoicedDop + inv.total);
       existing.invoiceCount += 1;
     } else {
       monthBuckets.set(key, {
-        date: rdMidnightUtc(rdParts.year, rdParts.month, 1),
+        date: new Date(d.getFullYear(), d.getMonth(), 1),
         invoicedDop: round2(inv.total),
         invoiceCount: 1,
       });
@@ -720,7 +675,6 @@ export function computeFinancialProjection(params: {
       rangeHint: new Intl.DateTimeFormat("es-DO", {
         month: "long",
         year: "numeric",
-        timeZone: RD_TIME_ZONE,
       }).format(bucket.date),
       invoicedDop: bucket.invoicedDop,
       trendDop: hasTrend
@@ -731,36 +685,25 @@ export function computeFinancialProjection(params: {
     });
   }
 
-  // NEW-DATE-02: el ancla es el inicio del mes RD en curso.
-  const rdNowParts = getRdDateParts(now);
-  const currentMonthStart = rdMidnightUtc(rdNowParts.year, rdNowParts.month, 1);
   const baseAnchor =
     sortedKeys.length > 0
       ? monthBuckets.get(sortedKeys[sortedKeys.length - 1])!.date
-      : currentMonthStart;
+      : new Date(now.getFullYear(), now.getMonth(), 1);
   const startMonth =
-    baseAnchor.getTime() > currentMonthStart.getTime()
+    baseAnchor.getTime() > new Date(now.getFullYear(), now.getMonth(), 1).getTime()
       ? baseAnchor
-      : currentMonthStart;
+      : new Date(now.getFullYear(), now.getMonth(), 1);
 
   let trendSixMonthDop: number | null = hasTrend ? 0 : null;
 
   for (let k = 1; k <= 6; k++) {
-    // Meses futuros sobre medianoche RD (getters UTC: estas fechas se
-    // construyen como 04:00 UTC y los getters locales dependerían del servidor).
     const futureDate = new Date(
-      Date.UTC(
-        startMonth.getUTCFullYear(),
-        startMonth.getUTCMonth() + k,
-        1,
-        4,
-        0,
-        0,
-        0
-      )
+      startMonth.getFullYear(),
+      startMonth.getMonth() + k,
+      1
     );
-    const key = `${futureDate.getUTCFullYear()}-${String(
-      futureDate.getUTCMonth() + 1
+    const key = `${futureDate.getFullYear()}-${String(
+      futureDate.getMonth() + 1
     ).padStart(2, "0")}`;
     const labelRaw = formatShortMonthYear(futureDate);
     const label = labelRaw.charAt(0).toUpperCase() + labelRaw.slice(1);
@@ -780,7 +723,6 @@ export function computeFinancialProjection(params: {
       rangeHint: `${new Intl.DateTimeFormat("es-DO", {
         month: "long",
         year: "numeric",
-        timeZone: RD_TIME_ZONE,
       }).format(futureDate)} (Proyección)`,
       invoicedDop: monthlyAverageDop,
       trendDop: trendVal,
@@ -871,8 +813,6 @@ export async function getDashboardSummary(
             isRfce: true,
             isDemo: true,
             issueDate: true,
-            // AUD-03: las notas de crédito para calcular el ingreso neto.
-            creditNotes: { select: { totalAmount: true } },
             client: { select: { assignedToId: true } },
           },
         })
@@ -947,9 +887,7 @@ export async function getDashboardSummary(
         exchangeRate: q.exchangeRate,
         total: q.total,
       })),
-    invoices: invoicesRaw
-      .filter((inv) => inv.client.assignedToId === user.id)
-      .map((inv) => ({ ...inv, netTotal: netInvoiceTotal(inv) })),
+    invoices: invoicesRaw.filter((inv) => inv.client.assignedToId === user.id),
     followUps: followUpsRaw
       .filter((f) => f.client.assignedToId === user.id)
       .map((f) => ({
@@ -1014,10 +952,7 @@ export async function getDashboardSummary(
       exchangeRate: q.exchangeRate,
       total: q.total,
     })),
-    invoices: invoicesRaw.map((inv) => ({
-      ...inv,
-      netTotal: netInvoiceTotal(inv),
-    })),
+    invoices: invoicesRaw,
     followUps: followUpsRaw.map((f) => ({
       id: f.id,
       dueDate: f.dueDate,
@@ -1085,9 +1020,8 @@ export async function getDashboardSummary(
       const quotesAccepted = vQuotes.filter(
         (q) => q.status === "ACEPTADA"
       ).length;
-      // AUD-03: facturado por vendedor, neto de notas de crédito.
       const invoicedTotal = round2(
-        vInvoices.reduce((sum, inv) => sum + netInvoiceTotal(inv), 0)
+        vInvoices.reduce((sum, inv) => sum + inv.total, 0)
       );
 
       return {
@@ -1127,13 +1061,7 @@ export async function getDashboardSummary(
     }));
 
   const projection = computeFinancialProjection({
-    // AUD-03: la proyección parte del ingreso NETO de notas de crédito.
-    invoices: invoicesRaw.map((inv) => ({
-      total: netInvoiceTotal(inv),
-      status: inv.status,
-      isDemo: inv.isDemo,
-      issueDate: inv.issueDate,
-    })),
+    invoices: invoicesRaw,
     clients: clientsRaw,
     now,
   });

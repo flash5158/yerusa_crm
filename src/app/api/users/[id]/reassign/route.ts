@@ -94,17 +94,17 @@ export async function POST(
       });
 
       // Registrar en la bitácora de cada cliente transferido
-      await tx.activityLog.createMany({
-        data: clientsToMove.map((c) => ({
+      for (const c of clientsToMove) {
+        await recordActivity({
           actorId: admin.id,
           action: "CLIENT_UPDATED",
           entityType: "CLIENT",
           entityId: c.id,
           clientId: c.id,
           detail: `Cartera reasignada de ${sourceUser.name} a ${targetUser.name}.`,
-          metadata: null,
-        })),
-      });
+          tx,
+        });
+      }
 
       return { movedCount: clientsToMove.length, clientsToMove };
     });
@@ -129,14 +129,7 @@ export async function POST(
       fromUser: sourceUser.name,
       toUser: targetUser.name,
     });
-  } catch (err) {
-    // AUD-08: un JSON malformado es un 400 del cliente, no un 500.
-    if (err instanceof SyntaxError) {
-      return NextResponse.json(
-        { error: "El cuerpo de la solicitud no es un JSON válido." },
-        { status: 400 }
-      );
-    }
+  } catch {
     return NextResponse.json(
       { error: "No se pudieron reasignar los clientes." },
       { status: 500 }

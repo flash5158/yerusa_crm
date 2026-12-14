@@ -3,14 +3,6 @@ import { prisma } from "@/lib/db";
 import { requireApiAuth } from "@/lib/auth";
 import { findAuthorizedClient } from "@/lib/access";
 import { recordActivity } from "@/lib/activity";
-import {
-  isValidCalendarDateString,
-  leadingCalendarDate,
-  todayRdDateString,
-} from "@/lib/constants";
-
-// Mismo tope que en POST /followups (N-23).
-const FOLLOWUP_NOTE_MAX_LENGTH = 1000;
 
 export async function PATCH(
   request: NextRequest,
@@ -45,40 +37,12 @@ export async function PATCH(
         ? body.note.trim()
         : existing.note;
 
-    // N-23: mismo tope de nota que al crear el seguimiento.
-    if (note.length > FOLLOWUP_NOTE_MAX_LENGTH) {
-      return NextResponse.json(
-        {
-          error: `El detalle del seguimiento no puede superar los ${FOLLOWUP_NOTE_MAX_LENGTH} caracteres.`,
-        },
-        { status: 400 }
-      );
-    }
-
     let dueDate = existing.dueDate;
     if (typeof body.dueDate === "string" && body.dueDate.trim()) {
-      const rawDue = body.dueDate.trim();
-      // N-23: fecha inexistente o pasada al reprogramar.
-      const leading = leadingCalendarDate(rawDue);
-      if (leading && !isValidCalendarDateString(leading)) {
-        return NextResponse.json(
-          { error: "La fecha indicada no es una fecha real." },
-          { status: 400 }
-        );
-      }
-      const parsed = new Date(rawDue);
+      const parsed = new Date(body.dueDate.trim());
       if (Number.isNaN(parsed.getTime())) {
         return NextResponse.json(
           { error: "La fecha indicada no es válida." },
-          { status: 400 }
-        );
-      }
-      if (parsed.toISOString().slice(0, 10) < todayRdDateString()) {
-        return NextResponse.json(
-          {
-            error:
-              "La fecha del seguimiento no puede ser anterior a hoy.",
-          },
           { status: 400 }
         );
       }
@@ -89,9 +53,7 @@ export async function PATCH(
       where: { id: existing.id },
       data: {
         done,
-        // N-14: al completar (también al recompletar) se registra la fecha de
-        // ESTA finalización; antes conservaba la primera y el dato mentía.
-        completedAt: done ? new Date() : null,
+        completedAt: done ? existing.completedAt ?? new Date() : null,
         note,
         dueDate,
       },
@@ -114,14 +76,7 @@ export async function PATCH(
     }
 
     return NextResponse.json({ followUp: updated });
-  } catch (err) {
-    // AUD-08: un JSON malformado es un 400 del cliente, no un 500.
-    if (err instanceof SyntaxError) {
-      return NextResponse.json(
-        { error: "El cuerpo de la solicitud no es un JSON válido." },
-        { status: 400 }
-      );
-    }
+  } catch {
     return NextResponse.json(
       { error: "No se pudo actualizar el seguimiento." },
       { status: 500 }

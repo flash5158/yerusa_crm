@@ -20,7 +20,14 @@ export async function POST(
   try {
     const body = await request.json();
     const name = typeof body.name === "string" ? body.name.trim() : "";
-    const url = typeof body.url === "string" ? body.url.trim() || null : null;
+    const rawUrl = typeof body.url === "string" ? body.url.trim() : "";
+    const url = rawUrl
+      ? /^https?:\/\//i.test(rawUrl)
+        ? rawUrl
+        : /^[a-z][a-z0-9+.-]*:/i.test(rawUrl)
+          ? rawUrl
+          : `https://${rawUrl}`
+      : null;
     const note = typeof body.note === "string" ? body.note.trim() || null : null;
 
     if (!name) {
@@ -30,28 +37,11 @@ export async function POST(
       );
     }
 
-    if (name.length > 200) {
+    if (url && !/^https?:\/\//i.test(url)) {
       return NextResponse.json(
-        { error: "El nombre del documento no puede superar los 200 caracteres." },
+        { error: "La URL del documento debe comenzar con http:// o https://." },
         { status: 400 }
       );
-    }
-
-    // N-23: solo URLs https (no http sin cifrar ni cualquier esquema) y con
-    // tope de longitud; antes se aceptaba cualquier URL http(s) sin límite.
-    if (url) {
-      if (!/^https:\/\//i.test(url)) {
-        return NextResponse.json(
-          { error: "La URL del documento debe comenzar con https://." },
-          { status: 400 }
-        );
-      }
-      if (url.length > 2048) {
-        return NextResponse.json(
-          { error: "La URL del documento no puede superar los 2,048 caracteres." },
-          { status: 400 }
-        );
-      }
     }
 
     const document = await prisma.document.create({
@@ -73,14 +63,7 @@ export async function POST(
     });
 
     return NextResponse.json({ document }, { status: 201 });
-  } catch (err) {
-    // AUD-08: un JSON malformado es un 400 del cliente, no un 500.
-    if (err instanceof SyntaxError) {
-      return NextResponse.json(
-        { error: "El cuerpo de la solicitud no es un JSON válido." },
-        { status: 400 }
-      );
-    }
+  } catch {
     return NextResponse.json(
       { error: "No se pudo registrar el documento." },
       { status: 500 }

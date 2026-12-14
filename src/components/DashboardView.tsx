@@ -2,6 +2,7 @@
 
 import React, { useMemo, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import type {
   DashboardScopeMetrics,
   DashboardSummary,
@@ -18,7 +19,7 @@ import {
   formatDateDO,
   formatDateTimeDO,
 } from "@/lib/constants";
-import { ACTIVITY_ACTION_BADGE, ACTIVITY_ACTION_LABELS } from "@/lib/activity-labels";
+import { ACTIVITY_ACTION_BADGE, ACTIVITY_ACTION_LABELS } from "@/lib/activity";
 import { QUOTE_STATUS_LABELS } from "@/lib/quotes";
 import { ProjectionSection } from "./ProjectionSection";
 
@@ -36,10 +37,37 @@ function ScopeDashboardContent({
   isTeamView: boolean;
   isAdmin: boolean;
 }) {
+  const router = useRouter();
   const [periodMode, setPeriodMode] = useState<"weekly" | "monthly">("weekly");
   const [chartMetric, setChartMetric] = useState<"invoiced" | "volume">(
     isAdmin ? "invoiced" : "volume"
   );
+  const [doneFollowUpIds, setDoneFollowUpIds] = useState<string[]>([]);
+  const [busyFollowUpId, setBusyFollowUpId] = useState<string | null>(null);
+
+  const visiblePendingFollowUps = useMemo(
+    () => scope.pendingFollowUps.filter((f) => !doneFollowUpIds.includes(f.id)),
+    [scope.pendingFollowUps, doneFollowUpIds]
+  );
+
+  async function handleQuickCompleteFollowUp(clientId: string, followUpId: string) {
+    setBusyFollowUpId(followUpId);
+    try {
+      const res = await fetch(`/api/clients/${clientId}/followups/${followUpId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ done: true }),
+      });
+      if (res.ok) {
+        setDoneFollowUpIds((prev) =>
+          prev.includes(followUpId) ? prev : [...prev, followUpId]
+        );
+        router.refresh();
+      }
+    } finally {
+      setBusyFollowUpId(null);
+    }
+  }
 
   const evolutionPoints: EvolutionPoint[] = useMemo(
     () =>
@@ -142,7 +170,12 @@ function ScopeDashboardContent({
                         ? "stage-perdido"
                         : "";
                 return (
-                  <div key={item.stage} className="funnel-row">
+                  <Link
+                    key={item.stage}
+                    href={`/clientes?stage=${item.stage}`}
+                    className="funnel-row funnel-row-link"
+                    title={`Ver clientes en etapa ${STAGE_LABELS[item.stage]}`}
+                  >
                     <div className="funnel-meta">
                       <span className="funnel-name">
                         {STAGE_LABELS[item.stage]}
@@ -158,7 +191,7 @@ function ScopeDashboardContent({
                         style={{ width: `${widthPct}%` }}
                       />
                     </div>
-                  </div>
+                  </Link>
                 );
               })}
             </div>
@@ -366,18 +399,18 @@ function ScopeDashboardContent({
           <div className="card-header">
             <h2 className="card-title">Seguimientos pendientes</h2>
             <span className="badge badge-gold">
-              {scope.pendingFollowUps.length} próximos
+              {visiblePendingFollowUps.length} próximos
             </span>
           </div>
           <div className="card-body">
-            {scope.pendingFollowUps.length === 0 ? (
+            {visiblePendingFollowUps.length === 0 ? (
               <p className="empty-inline-note">
                 Estás al día: no tienes seguimientos pendientes en tu agenda.
                 Agenda el próximo contacto desde la ficha de cada cliente.
               </p>
             ) : (
               <div className="list-stack">
-                {scope.pendingFollowUps.map((f) => (
+                {visiblePendingFollowUps.map((f) => (
                   <div key={f.id} className="list-item">
                     <div className="list-item-head">
                       <Link
@@ -391,14 +424,28 @@ function ScopeDashboardContent({
                       >
                         {f.clientName}
                       </Link>
-                      <span
-                        className={`badge ${
-                          f.isOverdue ? "badge-danger" : "badge-info"
-                        }`}
-                      >
-                        {f.isOverdue ? "Atrasado · " : ""}
-                        {formatDateDO(f.dueDate)}
-                      </span>
+                      <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                        <span
+                          className={`badge ${
+                            f.isOverdue ? "badge-danger" : "badge-info"
+                          }`}
+                        >
+                          {f.isOverdue ? "Atrasado · " : ""}
+                          {formatDateDO(f.dueDate)}
+                        </span>
+                        <button
+                          type="button"
+                          className="btn btn-outline btn-sm"
+                          style={{ padding: "3px 9px", fontSize: 11.5 }}
+                          disabled={busyFollowUpId === f.id}
+                          onClick={() =>
+                            handleQuickCompleteFollowUp(f.clientId, f.id)
+                          }
+                          title="Marcar seguimiento como hecho"
+                        >
+                          {busyFollowUpId === f.id ? "..." : "✓ Hecho"}
+                        </button>
+                      </div>
                     </div>
                     <p className="list-item-note">{f.note}</p>
                     <div className="list-item-meta">
@@ -550,6 +597,12 @@ export function DashboardView({ user, summary }: DashboardViewProps) {
               </button>
             </div>
           )}
+          <Link href="/clientes?new=1" className="btn btn-outline btn-sm">
+            + Nuevo cliente
+          </Link>
+          <Link href="/cotizaciones?new=1" className="btn btn-primary btn-sm">
+            + Nueva cotización
+          </Link>
           <Link href="/reportes" className="btn btn-outline btn-sm">
             Reportes y PDF
           </Link>
@@ -600,7 +653,7 @@ export function DashboardView({ user, summary }: DashboardViewProps) {
                     <th style={{ width: 64 }}>Pos.</th>
                     <th>Asesor comercial</th>
                     <th className="num">Cartera activa</th>
-                    <th className="num">Contratos</th>
+                    <th className="num">Propuestas</th>
                     <th className="num">Cierres</th>
                     <th className="num">Tasa cierre</th>
                     <th className="num">Valor en túnel</th>
@@ -700,9 +753,9 @@ export function DashboardView({ user, summary }: DashboardViewProps) {
                         </div>
                       </div>
                       <div className="mobile-card-kv">
-                        <div className="mobile-card-k">Cartera / Contratos</div>
+                        <div className="mobile-card-k">Cartera / Propuestas</div>
                         <div className="mobile-card-v tabular">
-                          {row.activeClients} activos · {row.contractsSent} cont.
+                          {row.activeClients} activos · {row.contractsSent} prop.
                         </div>
                       </div>
                       <div className="mobile-card-kv">
@@ -889,7 +942,7 @@ export function DashboardView({ user, summary }: DashboardViewProps) {
         {isAdmin && (
           <section className="card">
             <div className="card-header">
-              <h2 className="card-title">Comprobantes recientes (borradores)</h2>
+              <h2 className="card-title">Comprobantes recientes (DEMO)</h2>
               <Link href="/facturacion" className="btn btn-outline btn-sm">
                 Ir a Facturación
               </Link>
@@ -915,7 +968,7 @@ export function DashboardView({ user, summary }: DashboardViewProps) {
                   currentScope.recentInvoices.map((inv) => {
                     const statusLabel =
                       inv.status === "SIMULADO_ENVIADO"
-                        ? "Borrador guardado"
+                        ? "Simulado"
                         : inv.status === "EMITIDA_LOCAL"
                           ? "Emitida"
                           : inv.status === "ANULADA"
@@ -986,7 +1039,7 @@ export function DashboardView({ user, summary }: DashboardViewProps) {
                 {currentScope.recentInvoices.map((inv) => {
                   const statusLabel =
                     inv.status === "SIMULADO_ENVIADO"
-                      ? "Borrador guardado"
+                      ? "Simulado"
                       : inv.status === "EMITIDA_LOCAL"
                         ? "Emitida"
                         : inv.status === "ANULADA"

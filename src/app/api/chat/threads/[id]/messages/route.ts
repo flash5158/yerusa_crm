@@ -3,13 +3,11 @@ import { prisma } from "@/lib/db";
 import { findAuthorizedQuote } from "@/lib/access";
 import { emitChatEvent } from "@/lib/chat-events";
 import {
-  checkChatMessageRateLimit,
   findAuthorizedChatThread,
   formatChatMessageItem,
   requireChatApiAuth,
   type ChatMessageItem,
   type ChatMessageType,
-  type ChatThreadReadItem,
 } from "@/lib/chat";
 
 export const dynamic = "force-dynamic";
@@ -57,71 +55,37 @@ export async function GET(
   });
   const messagesRaw = messagesRawDesc.reverse();
 
-  // Lecturas registradas en este hilo (sirven tanto para detectar cambio de
-  // lastReadAt del usuario actual como para devolver readBy de los demás).
-  const existingReads = await prisma.chatThreadRead.findMany({
-    where: { threadId: thread.id },
-    select: { userId: true, lastReadAt: true },
-  });
-  const prevOwnRead = existingReads.find((r) => r.userId === user.id) ?? null;
-
   if (markRead) {
-    // N-07: lastReadAt es el último mensaje realmente leído (el más
-    // reciente de los devueltos), no "ahora": un mensaje que llegue entre la
-    // lectura y el upsert no debe quedar marcado como leído sin verse.
-    const lastRead = messagesRaw.length > 0
-      ? messagesRaw[messagesRaw.length - 1]
-      : null;
-    if (lastRead) {
-      await prisma.chatThreadRead.upsert({
-        where: {
-          threadId_userId: { threadId: thread.id, userId: user.id },
-        },
-        create: {
-          threadId: thread.id,
-          userId: user.id,
-          lastReadAt: lastRead.createdAt,
-        },
-        update: {
-          lastReadAt: lastRead.createdAt,
-        },
-      });
-
-      const prevReadMs = prevOwnRead?.lastReadAt.getTime() ?? null;
-      const nextReadMs = lastRead.createdAt.getTime();
-      if (prevReadMs === null || prevReadMs !== nextReadMs) {
-        emitChatEvent({
-          type: "thread_read",
-          threadId: thread.id,
-          threadType: thread.type === "GRUPAL" ? "GRUPAL" : "DIRECTO",
-          adminId: thread.adminId,
-          sellerId: thread.sellerId,
-          userId: user.id,
-          lastReadAt: lastRead.createdAt.toISOString(),
-        });
-      }
-    }
+    const now = new Date();
+    await prisma.chatThreadRead.upsert({
+      where: {
+        threadId_userId: { threadId: thread.id, userId: user.id },
+      },
+      create: {
+        threadId: thread.id,
+        userId: user.id,
+        lastReadAt: now,
+      },
+      update: {
+        lastReadAt: now,
+      },
+    });
   }
-
-  const readBy: ChatThreadReadItem[] = existingReads
-    .filter((r) => r.userId !== user.id)
-    .map((r) => ({
-      userId: r.userId,
-      lastReadAt: r.lastReadAt.toISOString(),
-    }));
 
   const messages: ChatMessageItem[] = messagesRaw.map((m) => {
     const formatted = formatChatMessageItem(m);
-    // SEC-05: un vendedor no debe ver la tarjeta de una cotización de otro
-    // vendedor, en ningún tipo de hilo (antes solo se redactaba en GRUPAL
-    // y solo el nombre y el total; el resto de metadatos quedaba expuesto).
     if (
+      thread.type === "GRUPAL" &&
       user.role !== "ADMIN" &&
       m.quote &&
       m.quote.client.assignedToId !== user.id &&
       formatted.quote
     ) {
-      formatted.quote = null;
+      formatted.quote = {
+        ...formatted.quote,
+        clientName: "Cliente privado",
+        total: 0,
+      };
     }
     return formatted;
   });
@@ -138,7 +102,6 @@ export async function GET(
             : thread.admin?.name ?? "Carlos Lahoz (Dirección)",
     },
     messages,
-    readBy,
   });
 }
 
@@ -154,21 +117,6 @@ export async function POST(
     user
   );
   if (threadErr || !thread) return threadErr!;
-
-  // N-13: límite de envío por usuario (20 mensajes por minuto).
-  const rateLimit = checkChatMessageRateLimit(user.id);
-  if (!rateLimit.allowed) {
-    return NextResponse.json(
-      {
-        error:
-          "Estás enviando mensajes demasiado rápido. Espera unos segundos e inténtalo de nuevo.",
-      },
-      {
-        status: 429,
-        headers: { "Retry-After": String(rateLimit.retryAfterSeconds) },
-      }
-    );
-  }
 
   try {
     const contentType = request.headers.get("content-type") ?? "";
@@ -248,23 +196,6 @@ export async function POST(
         user
       );
       if (quoteErr || !quote) return quoteErr!;
-      // SEC-05: en un hilo DIRECTO con un vendedor, solo se pueden
-      // compartir cotizaciones de clientes de ese vendedor; antes el ADMIN
-      // podía compartirle la cotización de otro vendedor y el GET no la
-      // redactaba en hilos DIRECTO.
-      if (
-        thread.type === "DIRECTO" &&
-        thread.sellerId &&
-        quote.client.assignedToId !== thread.sellerId
-      ) {
-        return NextResponse.json(
-          {
-            error:
-              "La cotización no pertenece al vendedor de este hilo y no puede compartirse aquí.",
-          },
-          { status: 400 }
-        );
-      }
       messageType = "COTIZACION";
       authorizedQuoteId = quote.id;
     } else if (!rawBody) {
@@ -328,14 +259,7 @@ export async function POST(
     const formatted = formatChatMessageItem(message);
 
     return NextResponse.json({ message: formatted }, { status: 201 });
-  } catch (err) {
-    // AUD-08: un JSON malformado es un 400 del cliente, no un 500.
-    if (err instanceof SyntaxError) {
-      return NextResponse.json(
-        { error: "El cuerpo de la solicitud no es un JSON válido." },
-        { status: 400 }
-      );
-    }
+  } catch {
     return NextResponse.json(
       { error: "No se pudo enviar el mensaje." },
       { status: 500 }

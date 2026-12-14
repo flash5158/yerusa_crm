@@ -13,8 +13,6 @@ import {
   type TravelerDocType,
   type TravelerRelationship,
   formatCurrency,
-  getRdDateParts,
-  isValidCalendarDateString,
   round2,
 } from "./constants";
 
@@ -132,9 +130,6 @@ export function parseDateOnlyParts(
   if (typeof date === "string") {
     const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(date.trim());
     if (m) {
-      // N-04: una fecha inexistente ("2026-02-30") no es válida; antes se
-      // devolvían sus partes y el Date.UTC posterior hacía rollover a marzo.
-      if (!isValidCalendarDateString(`${m[1]}-${m[2]}-${m[3]}`)) return null;
       return {
         year: Number(m[1]),
         month: Number(m[2]),
@@ -163,11 +158,7 @@ export function calculateAgeAtDate(
 ): number | null {
   const b = parseDateOnlyParts(birthDate);
   if (!b) return null;
-  // AUD-07: sin fecha de referencia, "hoy" es hoy en RD, no en UTC.
-  const r =
-    referenceDate === null || referenceDate === undefined
-      ? getRdDateParts(new Date())
-      : parseDateOnlyParts(referenceDate);
+  const r = parseDateOnlyParts(referenceDate ?? new Date());
   if (!r) return null;
   let age = r.year - b.year;
   if (r.month < b.month || (r.month === b.month && r.day < b.day)) {
@@ -180,6 +171,70 @@ export function suggestCategoryFromAge(age: number): TravelerCategory {
   if (age >= 12) return "ADULTO";
   if (age >= 2) return "NINO";
   return "INFANTE";
+}
+
+export const MAX_IDENTIFIED_TRAVELERS = 2;
+
+export function isLeadTravelerIndex(index: number): boolean {
+  return index === 0;
+}
+
+export function isIdentifiedTravelerIndex(index: number): boolean {
+  return index >= 0 && index < MAX_IDENTIFIED_TRAVELERS;
+}
+
+export function splitTravelerFullName(fullName: string): {
+  firstName: string;
+  lastName: string;
+} {
+  const parts = fullName.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return { firstName: "", lastName: "" };
+  if (parts.length === 1) return { firstName: parts[0], lastName: "" };
+  const splitAt = Math.floor(parts.length / 2);
+  return {
+    firstName: parts.slice(0, splitAt).join(" "),
+    lastName: parts.slice(splitAt).join(" "),
+  };
+}
+
+export function joinTravelerFullName(
+  firstName: string,
+  lastName: string
+): string {
+  return [firstName.trim(), lastName.trim()].filter(Boolean).join(" ");
+}
+
+export function parseTravelerAge(raw: unknown): number | null {
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw === "number") {
+    if (!Number.isInteger(raw) || raw < 0 || raw > 120) return null;
+    return raw;
+  }
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (!/^\d{1,3}$/.test(trimmed)) return null;
+    const num = Number.parseInt(trimmed, 10);
+    if (!Number.isInteger(num) || num < 0 || num > 120) return null;
+    return num;
+  }
+  return null;
+}
+
+function isLeapYear(year: number): boolean {
+  return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+}
+
+export function birthDateFromAge(
+  age: number,
+  referenceDate?: Date | string | null
+): Date | null {
+  if (!Number.isInteger(age) || age < 0 || age > 120) return null;
+  const ref = parseDateOnlyParts(referenceDate ?? new Date());
+  if (!ref) return null;
+  const year = ref.year - age;
+  const day =
+    ref.month === 2 && ref.day === 29 && !isLeapYear(year) ? 28 : ref.day;
+  return new Date(Date.UTC(year, ref.month - 1, day));
 }
 
 export interface QuoteItemInput {
@@ -555,34 +610,12 @@ export function convertQuoteLinesForInvoice(params: {
     }
     itbisAmount = round2(itbisAmount + lineItbis);
 
-    // N-19: conservar los campos estructurados de la partida en vez de
-    // dejarlos solo incrustados en `description`; la factura guarda así
-    // article, serviceDate y serviceSchedule como dato consultable.
-    // La normalización de serviceDate es la misma que en computeQuoteTotals.
-    let normalizedServiceDate: Date | null = null;
-    if (item.serviceDate instanceof Date) {
-      normalizedServiceDate = Number.isNaN(item.serviceDate.getTime())
-        ? null
-        : item.serviceDate;
-    } else if (typeof item.serviceDate === "string" && item.serviceDate.trim()) {
-      const p = parseDateOnlyParts(item.serviceDate);
-      normalizedServiceDate = p
-        ? new Date(Date.UTC(p.year, p.month - 1, p.day))
-        : null;
-    }
-
     return {
       lineOrder: idx + 1,
-      article:
-        typeof item.article === "string" && item.article.trim()
-          ? item.article.trim()
-          : null,
+      article: null,
       description,
-      serviceDate: normalizedServiceDate,
-      serviceSchedule:
-        typeof item.serviceSchedule === "string" && item.serviceSchedule.trim()
-          ? item.serviceSchedule.trim()
-          : null,
+      serviceDate: null,
+      serviceSchedule: null,
       quantity,
       unitPrice,
       priceAdult: null,
@@ -671,7 +704,7 @@ export function buildSimulatedEcfXml(params: {
 
   const tipoPagoCode = params.tipoPago === "CREDITO" ? "2" : "1";
 
-  return `<!-- BORRADOR — SIN ENVÍO A LA DGII — NO VÁLIDO ANTE LA DGII -->
+  return `<!-- BORRADOR SIMULADO DEMO — NO VÁLIDO ANTE LA DGII -->
 <ECF>
   <Encabezado>
     <Version>1.0</Version>

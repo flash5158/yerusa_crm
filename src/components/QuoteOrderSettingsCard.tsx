@@ -6,7 +6,7 @@ import {
   formatOrderNumber,
   normalizeOrderPrefix,
   type QuoteOrderSettings,
-} from "@/lib/order-format";
+} from "@/lib/settings";
 
 interface QuoteOrderSettingsCardProps {
   initialSettings: QuoteOrderSettings;

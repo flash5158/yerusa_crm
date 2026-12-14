@@ -4,8 +4,10 @@ import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import {
   NCF_TYPES,
+  digitsOnly,
   formatDOP,
   formatDateDO,
+  normalizeSearchText,
 } from "@/lib/constants";
 import {
   INVOICE_STATUSES,
@@ -67,8 +69,17 @@ export function InvoicesList({
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
   const [vendorFilter, setVendorFilter] = useState<string>("ALL");
 
+  const hasActiveFilters = Boolean(
+    search.trim() ||
+      seriesFilter !== "ALL" ||
+      typeFilter !== "ALL" ||
+      statusFilter !== "ALL" ||
+      vendorFilter !== "ALL"
+  );
+
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = normalizeSearchText(search);
+    const qDigits = digitsOnly(search);
     return initialInvoices.filter((inv) => {
       if (seriesFilter !== "ALL" && inv.ncfSeries !== seriesFilter) {
         return false;
@@ -83,18 +94,22 @@ export function InvoicesList({
         return false;
       }
       if (!q) return true;
-      const haystack = [
-        inv.invoiceNumber,
-        inv.ncf,
-        inv.ncfType,
-        inv.buyerName,
-        inv.buyerRncOrCedula ?? "",
-        inv.client.name,
-        inv.quoteNumber ?? "",
-      ]
-        .join(" ")
-        .toLowerCase();
-      return haystack.includes(q);
+      const haystack = normalizeSearchText(
+        [
+          inv.invoiceNumber,
+          inv.ncf,
+          inv.ncfType,
+          inv.buyerName,
+          inv.buyerRncOrCedula ?? "",
+          inv.client.name,
+          inv.quoteNumber ?? "",
+        ].join(" ")
+      );
+      if (haystack.includes(q)) return true;
+      if (qDigits.length >= 3 && digitsOnly(inv.buyerRncOrCedula).includes(qDigits)) {
+        return true;
+      }
+      return false;
     });
   }, [
     initialInvoices,
@@ -138,7 +153,7 @@ export function InvoicesList({
     <div>
       <div className="page-header">
         <div>
-          <div className="page-eyebrow">Comprobantes fiscales · Borradores (sin envío a DGII)</div>
+          <div className="page-eyebrow">Comprobantes fiscales · DGII DEMO</div>
           <h1 className="page-title">Facturación y e-CF</h1>
           <p className="page-subtitle">
             Emisión de comprobantes serie B y borradores electrónicos serie E con
@@ -160,11 +175,11 @@ export function InvoicesList({
 
       <div className="alert-banner" role="status">
         <div>
-          <strong>Borradores sin envío a la DGII:</strong> los comprobantes
-          electrónicos se guardan como <strong>BORRADOR</strong> o{" "}
-          <strong>Borrador guardado (sin envío a DGII)</strong> (nunca &ldquo;Aceptado por DGII&rdquo;).
-          Para operar en vivo faltan: certificado digital, registro como emisor
-          electrónico y secuencias autorizadas reales.
+          <strong>Modo DEMO sin conexión DGII en vivo:</strong> Los comprobantes
+          electrónicos se emiten como <strong>BORRADOR</strong> o{" "}
+          <strong>SIMULADO_ENVIADO</strong> (nunca &ldquo;Aceptado por DGII&rdquo;).
+          Para operar en vivo faltan certificado digital para procedimiento
+          tributario, registro como emisor electrónico y secuencias autorizadas reales.
         </div>
         <Link href="/configuracion" className="badge badge-gold">
           Checklist para ir en vivo
@@ -220,7 +235,7 @@ export function InvoicesList({
         </div>
 
         <div className="kpi-card">
-          <div className="kpi-label">Emisor (borrador)</div>
+          <div className="kpi-label">Emisor DEMO</div>
           <div className="kpi-value tabular" style={{ fontSize: 22 }}>
             RNC 133-06837-2
           </div>
@@ -323,6 +338,23 @@ export function InvoicesList({
               </select>
             </div>
           )}
+
+          {hasActiveFilters && (
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              style={{ alignSelf: "flex-end" }}
+              onClick={() => {
+                setSearch("");
+                setSeriesFilter("ALL");
+                setTypeFilter("ALL");
+                setStatusFilter("ALL");
+                setVendorFilter("ALL");
+              }}
+            >
+              Limpiar filtros
+            </button>
+          )}
         </div>
       </section>
 
@@ -349,7 +381,7 @@ export function InvoicesList({
                       href="/facturacion/nueva"
                       style={{ fontWeight: 600, textDecoration: "underline" }}
                     >
-                      Crear un borrador de factura
+                      Emitir una factura DEMO
                     </Link>
                     .
                   </td>
@@ -454,7 +486,7 @@ export function InvoicesList({
                           <a
                             href={`/api/invoices/${inv.id}/xml`}
                             className="btn btn-outline btn-sm"
-                            title="Descargar XML e-CF v1.0 (borrador)"
+                            title="Descargar XML e-CF v1.0 (DEMO)"
                           >
                             XML
                           </a>
@@ -477,7 +509,7 @@ export function InvoicesList({
                 href="/facturacion/nueva"
                 style={{ fontWeight: 600, textDecoration: "underline" }}
               >
-                Crear un borrador de factura
+                Emitir una factura DEMO
               </Link>
               .
             </div>

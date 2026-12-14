@@ -8,8 +8,10 @@ import {
   STAGE_LABELS,
   STAGE_SHORT_LABELS,
   type PipelineStage,
+  digitsOnly,
   formatDOP,
   formatDateDO,
+  normalizeSearchText,
   validateRncOrCedula,
 } from "@/lib/constants";
 import { ClientFormModal } from "./ClientFormModal";
@@ -72,28 +74,46 @@ export function ClientsDirectory({
     if (searchParams.get("new") === "1") {
       setModalOpen(true);
     }
+    const stageParam = searchParams.get("stage");
+    if (
+      stageParam &&
+      (PIPELINE_STAGES as readonly string[]).includes(stageParam)
+    ) {
+      setStageFilter(stageParam);
+    }
   }, [searchParams]);
 
+  const hasActiveFilters = Boolean(search.trim() || stageFilter || vendorFilter);
+
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = normalizeSearchText(search);
+    const qDigits = digitsOnly(search);
     return clients.filter((c) => {
       if (stageFilter && c.stage !== stageFilter) return false;
       if (isAdmin && vendorFilter && c.assignedToId !== vendorFilter) {
         return false;
       }
       if (!q) return true;
-      const haystack = [
-        c.name,
-        c.contactName ?? "",
-        c.rncOrCedula ?? "",
-        c.phone ?? "",
-        c.email ?? "",
-        c.requestSummary ?? "",
-        c.source ?? "",
-      ]
-        .join(" ")
-        .toLowerCase();
-      return haystack.includes(q);
+      const haystack = normalizeSearchText(
+        [
+          c.name,
+          c.contactName ?? "",
+          c.rncOrCedula ?? "",
+          c.phone ?? "",
+          c.email ?? "",
+          c.requestSummary ?? "",
+          c.source ?? "",
+        ].join(" ")
+      );
+      if (haystack.includes(q)) return true;
+      if (qDigits.length >= 3) {
+        const phoneDigits = digitsOnly(c.phone);
+        const rncDigits = digitsOnly(c.rncOrCedula);
+        if (phoneDigits.includes(qDigits) || rncDigits.includes(qDigits)) {
+          return true;
+        }
+      }
+      return false;
     });
   }, [clients, search, stageFilter, vendorFilter, isAdmin]);
 
@@ -229,6 +249,21 @@ export function ClientsDirectory({
             </div>
           )}
 
+          {hasActiveFilters && (
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              style={{ alignSelf: "flex-end" }}
+              onClick={() => {
+                setSearch("");
+                setStageFilter("");
+                setVendorFilter("");
+              }}
+            >
+              Limpiar filtros
+            </button>
+          )}
+
           <div className="filter-summary">
             <div className="tabular" style={{ fontWeight: 600 }}>
               {filtered.length}{" "}
@@ -361,12 +396,28 @@ export function ClientsDirectory({
                       {isAdmin && <td>{client.assignedTo.name}</td>}
 
                       <td className="num">
-                        <Link
-                          href={`/clientes/${client.id}`}
-                          className="btn btn-outline btn-sm"
+                        <div
+                          style={{
+                            display: "inline-flex",
+                            gap: 6,
+                            alignItems: "center",
+                            justifyContent: "flex-end",
+                          }}
                         >
-                          Abrir
-                        </Link>
+                          <Link
+                            href={`/cotizaciones?new=1&clientId=${client.id}`}
+                            className="btn btn-outline btn-sm"
+                            title={`Crear cotización para ${client.name}`}
+                          >
+                            Cotizar
+                          </Link>
+                          <Link
+                            href={`/clientes/${client.id}`}
+                            className="btn btn-outline btn-sm"
+                          >
+                            Abrir
+                          </Link>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -453,6 +504,12 @@ export function ClientsDirectory({
                     </div>
 
                     <div className="mobile-card-actions">
+                      <Link
+                        href={`/cotizaciones?new=1&clientId=${client.id}`}
+                        className="btn btn-primary btn-sm"
+                      >
+                        Cotizar
+                      </Link>
                       <Link
                         href={`/clientes/${client.id}`}
                         className="btn btn-outline btn-sm"

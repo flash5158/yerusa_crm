@@ -1,4 +1,3 @@
-import "server-only";
 import { Prisma, PrismaClient } from "@prisma/client";
 import { formatNcf } from "./constants";
 
@@ -47,22 +46,18 @@ export async function generateNextInvoiceNumber(
   year: number
 ): Promise<string> {
   const prefix = `FAC-${year}-`;
-  const latest = await tx.invoice.findFirst({
+  const existing = await tx.invoice.findMany({
     where: { invoiceNumber: { startsWith: prefix } },
-    orderBy: { invoiceNumber: "desc" },
     select: { invoiceNumber: true },
   });
-  let nextNum = 1;
-  if (latest) {
-    const parsed = Number.parseInt(
-      latest.invoiceNumber.slice(prefix.length),
-      10
-    );
-    if (!Number.isNaN(parsed)) {
-      nextNum = parsed + 1;
+  let maxInv = 0;
+  for (const row of existing) {
+    const parsed = Number.parseInt(row.invoiceNumber.slice(prefix.length), 10);
+    if (!Number.isNaN(parsed) && parsed > maxInv) {
+      maxInv = parsed;
     }
   }
-  return `${prefix}${String(nextNum).padStart(4, "0")}`;
+  return `${prefix}${String(maxInv + 1).padStart(4, "0")}`;
 }
 
 export async function consumeNextNcfSequence(

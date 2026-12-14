@@ -13,7 +13,6 @@ import {
   validateRncOrCedula,
 } from "@/lib/constants";
 import { BRAND_LOGO } from "@/lib/brand";
-import { redirectToLoginIfUnauthorized } from "@/lib/client-api";
 import {
   CREDIT_NOTE_ITBIS_DAYS_LIMIT,
   CREDIT_NOTE_MODIFICATION_CODES,
@@ -94,9 +93,6 @@ export interface InvoiceDetailData {
     id: string;
     lineOrder: number;
     description: string;
-    article: string | null;
-    serviceDate: string | null;
-    serviceSchedule: string | null;
     quantity: number;
     unitPrice: number;
     taxTreatment: string;
@@ -202,12 +198,9 @@ export function InvoiceDetailView({
 
   async function refreshInvoice() {
     const res = await fetch(`/api/invoices/${invoice.id}`);
-    if (!res.ok) {
-      redirectToLoginIfUnauthorized(res, router);
-      return;
-    }
-    const data = await res.json().catch(() => null);
-    if (!data || !data.invoice) return;
+    if (!res.ok) return;
+    const data = await res.json();
+    if (!data.invoice) return;
     const inv = data.invoice;
     setInvoice({
       ...inv,
@@ -232,16 +225,15 @@ export function InvoiceDetailView({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "SIMULAR_ENVIO" }),
       });
-      if (redirectToLoginIfUnauthorized(res, router)) return;
-      const data = await res.json().catch(() => ({}));
+      const data = await res.json();
       if (!res.ok) {
-        setError(data.error || "No se pudo guardar el borrador.");
+        setError(data.error || "No se pudo simular el envío.");
       } else {
         setNotice(data.notice);
         await refreshInvoice();
       }
     } catch {
-      setError("Error de conexión al guardar el borrador.");
+      setError("Error de conexión al simular envío.");
     } finally {
       setBusyAction(false);
     }
@@ -265,15 +257,14 @@ export function InvoiceDetailView({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "ANULAR", reason }),
       });
-      if (redirectToLoginIfUnauthorized(res, router)) return;
-      const data = await res.json().catch(() => ({}));
+      const data = await res.json();
       if (!res.ok) {
         setAnnulError(data.error || "No se pudo anular el comprobante.");
       } else {
         setAnnulOpen(false);
         setNotice(
           data.dgiiNote ||
-            `Comprobante ${invoice.ncf} marcado como ANULADO (borrador, sin envío a DGII).`
+            `Comprobante ${invoice.ncf} marcado como ANULADO en modo DEMO.`
         );
         await refreshInvoice();
       }
@@ -323,11 +314,7 @@ export function InvoiceDetailView({
           amountWithoutItbis: cnModCode === 2 ? 0 : Number(cnBaseAmount),
         }),
       });
-      if (redirectToLoginIfUnauthorized(res, router)) {
-        setCnSaving(false);
-        return;
-      }
-      const data = await res.json().catch(() => ({}));
+      const data = await res.json();
       if (!res.ok) {
         setCnError(data.error || "No se pudo emitir la nota de crédito.");
         setCnSaving(false);
@@ -340,7 +327,7 @@ export function InvoiceDetailView({
       setNotice(
         data.rule30DaysWarning
           ? `Nota de crédito ${data.creditNote.ncf} emitida. ${data.rule30DaysWarning}`
-          : `Nota de crédito ${data.creditNote.ncf} guardada como borrador (sin envío a DGII).`
+          : `Nota de crédito ${data.creditNote.ncf} emitida correctamente en modo DEMO.`
       );
       await refreshInvoice();
     } catch {
@@ -365,8 +352,8 @@ export function InvoiceDetailView({
           <div>
             <div className="page-eyebrow">
               {invoice.isElectronic
-                ? "Comprobante Fiscal Electrónico (e-CF — borrador)"
-                : "Comprobante Fiscal Serie B (borrador)"}
+                ? "Comprobante Fiscal Electrónico (e-CF DEMO)"
+                : "Comprobante Fiscal Serie B (DEMO)"}
             </div>
             <h1 className="page-title tabular">
               {invoice.ncf}{" "}
@@ -425,7 +412,7 @@ export function InvoiceDetailView({
                 disabled={busyAction}
                 onClick={handleSimulateSend}
               >
-                {busyAction ? "Procesando..." : "Guardar como borrador (sin envío a DGII)"}
+                {busyAction ? "Procesando..." : "Simular envío a DGII (DEMO)"}
               </button>
             )}
 
@@ -461,12 +448,6 @@ export function InvoiceDetailView({
                 <button
                   type="button"
                   className="btn btn-outline"
-                  disabled={remainingBase <= 0}
-                  title={
-                    remainingBase <= 0
-                      ? "Sin saldo restante por acreditar en esta factura"
-                      : undefined
-                  }
                   onClick={() => {
                     setCnError(null);
                     setCnModifiedNcf(invoice.ncf);
@@ -501,7 +482,7 @@ export function InvoiceDetailView({
         {/* Avisos de cumplimiento DGII */}
         <div className="alert-banner" role="status">
           <div>
-            <strong>Documento borrador (sin envío a DGII):</strong>{" "}
+            <strong>Documento en entorno DEMO (no fiscal en vivo):</strong>{" "}
             {invoice.isElectronic ? (
               <>
                 Estado interno actual:{" "}
@@ -570,7 +551,7 @@ export function InvoiceDetailView({
           <section className="card" style={{ marginBottom: 24 }}>
             <div className="card-header">
               <h2 className="card-title">
-                Vista previa XML e-CF v1.0 (borrador)
+                Vista previa XML e-CF v1.0 (Borrador DEMO)
               </h2>
               <a
                 href={`/api/invoices/${invoice.id}/xml`}
@@ -594,7 +575,7 @@ export function InvoiceDetailView({
       >
         {invoice.status === "ANULADA" && (
           <div className="invoice-void-banner">
-            COMPROBANTE ANULADO (BORRADOR) — SIN VALOR FISCAL
+            COMPROBANTE ANULADO (ENTORNO DEMO) — SIN VALOR FISCAL
           </div>
         )}
 
@@ -705,7 +686,7 @@ export function InvoiceDetailView({
               Asesor: <strong>{invoice.createdBy.name}</strong>
             </div>
             <div className="quote-doc-client-line">
-              Estado (borrador):{" "}
+              Estado DEMO:{" "}
               <strong>
                 {INVOICE_STATUS_LABELS[invoice.status as InvoiceStatus] ??
                   invoice.status}
@@ -739,25 +720,7 @@ export function InvoiceDetailView({
                 {invoice.items.map((item) => (
                   <tr key={item.id}>
                     <td className="tabular">{item.lineOrder}</td>
-                    <td>
-                      <div>{item.description}</div>
-                      {item.article && (
-                        <div className="category-breakdown-hint">
-                          Artículo: {item.article}
-                        </div>
-                      )}
-                      {(item.serviceDate || item.serviceSchedule) && (
-                        <div className="category-breakdown-hint tabular">
-                          {item.serviceDate
-                            ? formatDateDO(item.serviceDate)
-                            : ""}
-                          {item.serviceDate && item.serviceSchedule
-                            ? " · "
-                            : ""}
-                          {item.serviceSchedule ?? ""}
-                        </div>
-                      )}
-                    </td>
+                    <td>{item.description}</td>
                     <td className="num tabular">{item.quantity}</td>
                     <td className="num tabular">{formatDOP(item.unitPrice)}</td>
                     <td>
@@ -800,24 +763,6 @@ export function InvoiceDetailView({
                       {item.taxTreatment === "GRAVADO_18" ? "Gravado 18%" : "Exento"}
                     </span>
                   </div>
-                  {(item.article ||
-                    item.serviceDate ||
-                    item.serviceSchedule) && (
-                    <div style={{ fontSize: 13, color: "var(--ink-body)", lineHeight: 1.45 }}>
-                      {item.article && <div>Artículo: {item.article}</div>}
-                      {(item.serviceDate || item.serviceSchedule) && (
-                        <div className="tabular">
-                          {item.serviceDate
-                            ? formatDateDO(item.serviceDate)
-                            : ""}
-                          {item.serviceDate && item.serviceSchedule
-                            ? " · "
-                            : ""}
-                          {item.serviceSchedule ?? ""}
-                        </div>
-                      )}
-                    </div>
-                  )}
                   <div className="mobile-card-grid">
                     <div className="mobile-card-kv">
                       <div className="mobile-card-k">Cant. × Precio</div>
@@ -850,11 +795,11 @@ export function InvoiceDetailView({
             {invoice.isElectronic && (
               <div className="ri-verification-box">
                 <div className="ri-qr-placeholder" aria-hidden="true">
-                  <span>QR (borrador)</span>
+                  <span>QR DEMO</span>
                 </div>
                 <div style={{ fontSize: 12, lineHeight: 1.5 }}>
                   <div className="quote-doc-section-label">
-                    Representación Impresa e-CF (borrador)
+                    Representación Impresa e-CF (DEMO)
                   </div>
                   <div>
                     Código de seguridad:{" "}
@@ -865,11 +810,11 @@ export function InvoiceDetailView({
                   <div>
                     TrackId:{" "}
                     <strong className="tabular">
-                      {invoice.simulatedTrackId ?? "BORRADOR PENDIENTE"}
+                      {invoice.simulatedTrackId ?? "SIMULADO PENDIENTE"}
                     </strong>
                   </div>
                   <div style={{ color: "var(--ink-muted)", marginTop: 2 }}>
-                    Documento borrador sin firma digital ni validación ante la
+                    Documento DEMO sin firma digital ni validación en vivo ante la
                     DGII.
                   </div>
                 </div>
@@ -925,7 +870,7 @@ export function InvoiceDetailView({
           <div className="quote-doc-motto">
             <strong>{COMPANY_INFO.name}</strong> · &ldquo;Si tiras la toalla,
             que sea en la playa&rdquo; · RNC {COMPANY_INFO.rncFormatted} ·
-            Moneda {invoice.currency} (borrador)
+            Moneda {invoice.currency} (DEMO)
           </div>
         </footer>
       </article>

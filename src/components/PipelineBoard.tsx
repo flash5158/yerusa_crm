@@ -2,7 +2,6 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import {
   PIPELINE_STAGES,
   STAGE_LABELS,
@@ -10,9 +9,9 @@ import {
   type PipelineStage,
   formatDOP,
   formatDateDO,
+  normalizeSearchText,
 } from "@/lib/constants";
 import { LossReasonModal } from "./LossReasonModal";
-import { redirectToLoginIfUnauthorized } from "@/lib/client-api";
 
 export interface PipelineClientItem {
   id: string;
@@ -87,7 +86,6 @@ export function PipelineBoard({
   vendors,
   isAdmin,
 }: PipelineBoardProps) {
-  const router = useRouter();
   const [clients, setClients] = useState<PipelineClientItem[]>(initialClients);
   const [history, setHistory] = useState<PipelineHistoryEntry[]>(initialHistory);
   const [viewMode, setViewMode] = useState<"kanban" | "list">("kanban");
@@ -96,8 +94,7 @@ export function PipelineBoard({
   const [vendorFilter, setVendorFilter] = useState("");
   const [draggedId, setDraggedId] = useState<string | null>(null);
   const [dragOverStage, setDragOverStage] = useState<PipelineStage | null>(null);
-  // Guardado por tarjeta: dos arrastres concurrentes no se pisan entre sí.
-  const [savingIds, setSavingIds] = useState<ReadonlySet<string>>(new Set());
+  const [savingId, setSavingId] = useState<string | null>(null);
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
   const [liveStatus, setLiveStatus] = useState<"connecting" | "live" | "offline">("connecting");
   const [lastSyncNote, setLastSyncNote] = useState<string | null>(null);
@@ -106,12 +103,8 @@ export function PipelineBoard({
   const refreshPipelineFromServer = useCallback(async (syncNotice?: string) => {
     try {
       const res = await fetch("/api/pipeline", { cache: "no-store" });
-      if (!res.ok) {
-        redirectToLoginIfUnauthorized(res, router);
-        return;
-      }
-      const data = await res.json().catch(() => null);
-      if (!data) return;
+      if (!res.ok) return;
+      const data = await res.json();
       if (Array.isArray(data.clients)) {
         setClients(data.clients);
       }
@@ -124,7 +117,7 @@ export function PipelineBoard({
     } catch {
       // Silencioso en reintentos de fondo
     }
-  }, [router]);
+  }, []);
 
   useEffect(() => {
     let closed = false;
@@ -180,22 +173,24 @@ export function PipelineBoard({
   } | null>(null);
   const [lossError, setLossError] = useState<string | null>(null);
 
+  const hasActiveFilters = Boolean(search.trim() || vendorFilter);
+
   const filteredClients = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = normalizeSearchText(search);
     return clients.filter((c) => {
       if (isAdmin && vendorFilter && c.assignedToId !== vendorFilter) {
         return false;
       }
       if (!q) return true;
-      const haystack = [
-        c.name,
-        c.contactName ?? "",
-        c.requestSummary ?? "",
-        c.source ?? "",
-        c.assignedTo.name,
-      ]
-        .join(" ")
-        .toLowerCase();
+      const haystack = normalizeSearchText(
+        [
+          c.name,
+          c.contactName ?? "",
+          c.requestSummary ?? "",
+          c.source ?? "",
+          c.assignedTo.name,
+        ].join(" ")
+      );
       return haystack.includes(q);
     });
   }, [clients, search, vendorFilter, isAdmin]);
@@ -225,7 +220,7 @@ export function PipelineBoard({
     toStage: PipelineStage,
     reason?: string
   ) {
-    setSavingIds((prev) => new Set(prev).add(clientId));
+    setSavingId(clientId);
     setFeedbackError(null);
     setLossError(null);
 
@@ -236,8 +231,7 @@ export function PipelineBoard({
         body: JSON.stringify({ toStage, reason }),
       });
 
-      if (redirectToLoginIfUnauthorized(res, router)) return false;
-      const data = await res.json().catch(() => ({}));
+      const data = await res.json();
       if (!res.ok) {
         const msg = data.error || "No se pudo cambiar la etapa.";
         if (toStage === "PERDIDO") {
@@ -292,11 +286,7 @@ export function PipelineBoard({
       }
       return false;
     } finally {
-      setSavingIds((prev) => {
-        const next = new Set(prev);
-        next.delete(clientId);
-        return next;
-      });
+      setSavingId(null);
     }
   }
 
@@ -451,6 +441,20 @@ export function PipelineBoard({
             </div>
           )}
 
+          {hasActiveFilters && (
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              style={{ alignSelf: "flex-end" }}
+              onClick={() => {
+                setSearch("");
+                setVendorFilter("");
+              }}
+            >
+              Limpiar filtros
+            </button>
+          )}
+
           <div className="filter-summary">
             <span className="tabular">
               {filteredClients.length}{" "}
@@ -557,7 +561,7 @@ export function PipelineBoard({
                       return (
                         <article
                           key={client.id}
-                          draggable={!savingIds.has(client.id)}
+                          draggable={savingId !== client.id}
                           onDragStart={(e) => handleDragStart(e, client.id)}
                           onDragEnd={handleDragEnd}
                           className={`kanban-card ${
@@ -621,7 +625,7 @@ export function PipelineBoard({
                               aria-label={`Mover etapa de ${client.name}`}
                               className="kanban-stage-select"
                               value={client.stage}
-                              disabled={savingIds.has(client.id)}
+                              disabled={savingId === client.id}
                               onChange={(e) =>
                                 requestStageTransition(
                                   client.id,
@@ -708,7 +712,7 @@ export function PipelineBoard({
                           aria-label={`Cambiar etapa de ${client.name}`}
                           className="field-input field-input-compact"
                           value={client.stage}
-                          disabled={savingIds.has(client.id)}
+                          disabled={savingId === client.id}
                           onChange={(e) =>
                             requestStageTransition(
                               client.id,
@@ -750,12 +754,27 @@ export function PipelineBoard({
                       </td>
                       {isAdmin && <td>{client.assignedTo.name}</td>}
                       <td className="num">
-                        <Link
-                          href={`/clientes/${client.id}`}
-                          className="btn btn-outline btn-sm"
+                        <div
+                          style={{
+                            display: "inline-flex",
+                            gap: 6,
+                            alignItems: "center",
+                            justifyContent: "flex-end",
+                          }}
                         >
-                          Abrir ficha
-                        </Link>
+                          <Link
+                            href={`/cotizaciones?new=1&clientId=${client.id}`}
+                            className="btn btn-outline btn-sm"
+                          >
+                            Cotizar
+                          </Link>
+                          <Link
+                            href={`/clientes/${client.id}`}
+                            className="btn btn-outline btn-sm"
+                          >
+                            Abrir ficha
+                          </Link>
+                        </div>
                       </td>
                     </tr>
                   ))
@@ -816,7 +835,7 @@ export function PipelineBoard({
                         aria-label={`Cambiar etapa de ${client.name}`}
                         className="field-input"
                         value={client.stage}
-                        disabled={savingIds.has(client.id)}
+                        disabled={savingId === client.id}
                         onChange={(e) =>
                           requestStageTransition(
                             client.id,
@@ -833,6 +852,12 @@ export function PipelineBoard({
                     </div>
 
                     <div className="mobile-card-actions">
+                      <Link
+                        href={`/cotizaciones?new=1&clientId=${client.id}`}
+                        className="btn btn-primary btn-sm"
+                      >
+                        Cotizar
+                      </Link>
                       <Link
                         href={`/clientes/${client.id}`}
                         className="btn btn-outline btn-sm"
@@ -969,7 +994,7 @@ export function PipelineBoard({
       <LossReasonModal
         open={Boolean(lossModal)}
         clientName={lossModal?.clientName ?? ""}
-        loading={Boolean(lossModal && savingIds.has(lossModal.clientId))}
+        loading={Boolean(lossModal && savingId === lossModal.clientId)}
         error={lossError}
         onCancel={() => {
           setLossModal(null);

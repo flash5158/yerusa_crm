@@ -93,11 +93,11 @@ const LIVE_CHECKLIST_ITEMS = [
 ];
 
 const CANNOT_SIMULATE_LIMITS = [
-  "Aceptación fiscal real de la DGII: un e-CF guardado como borrador (sin envío a DGII) no tiene validez tributaria.",
-  "TrackId y código de seguridad reales: los códigos de borrador sirven solo para validar formato y flujo de interfaz.",
+  "Aceptación fiscal real de la DGII: un e-CF marcado como SIMULADO_ENVIADO en DEMO no tiene validez tributaria.",
+  "TrackId y código de seguridad reales: los códigos DEMO sirven solo para validar formato y flujo de interfaz.",
   "Validación del RNC contra el padrón diario de la DGII: el dígito verificador local (módulo 11 / Luhn) solo advierte errores de captura, no confirma estado Activo/Suspendido.",
   "Certificación técnica oficial: el set de pruebas de la DGII debe superarse con certificado real y URLs registradas.",
-  "Secuencias fiscales reales: los rangos de borrador no pueden usarse ni duplicarse ante clientes reales.",
+  "Secuencias fiscales reales: los rangos DEMO no pueden usarse ni duplicarse ante clientes reales.",
   "Firma XMLDSig con certificado vigente: sin .p12 para procedimiento tributario no existe integridad jurídica del XML.",
 ];
 
@@ -155,15 +155,15 @@ export default async function ConfigurationPage() {
 
       <div className="alert-banner" role="status">
         <div>
-          <strong>Identidad real cargada · Emisión e-CF en borrador (sin envío a DGII).</strong>{" "}
+          <strong>Identidad real cargada · Envío e-CF en simulación DEMO.</strong>{" "}
           {COMPANY_INFO.name} opera con su RNC real{" "}
           <strong className="tabular">{COMPANY_INFO.rncFormatted}</strong>,
           dirección y teléfonos oficiales. La transmisión electrónica e-CF
-          permanece en borrador (sin envío a DGII) hasta completar los {pendingCount}{" "}
+          permanece en modo simulado hasta completar los {pendingCount}{" "}
           requisitos pendientes ante la DGII (certificado .p12, certificación,
           secuencias autorizadas y clave OFV).
         </div>
-        <span className="badge badge-gold">e-CF en borrador</span>
+        <span className="badge badge-gold">e-CF Simulado</span>
       </div>
 
       <section className="kpi-grid kpi-grid-3" style={{ marginBottom: 24 }}>
@@ -178,7 +178,7 @@ export default async function ConfigurationPage() {
         </div>
 
         <div className="kpi-card accent-gold">
-          <div className="kpi-label">Secuencias de borrador activas</div>
+          <div className="kpi-label">Secuencias DEMO activas</div>
           <div className="kpi-value tabular">{sequencesCount}</div>
           <div className="kpi-note">
             Incluye B01, B02, B04, E31, E32, E34 y E45 de prueba
@@ -188,12 +188,12 @@ export default async function ConfigurationPage() {
         <div className="kpi-card">
           <div className="kpi-label">
             {isAdmin
-              ? "Comprobantes guardados (borradores)"
-              : "Mis comprobantes guardados (borradores)"}
+              ? "Comprobantes emitidos (DEMO)"
+              : "Mis comprobantes emitidos (DEMO)"}
           </div>
           <div className="kpi-value tabular">{invoicesCount}</div>
           <div className="kpi-note">
-            {electronicCount} electrónicos (XML v1.0 en borrador)
+            {electronicCount} electrónicos (XML v1.0 en borrador o simulado)
           </div>
         </div>
       </section>

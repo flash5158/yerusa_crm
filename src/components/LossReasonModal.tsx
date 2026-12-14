@@ -36,6 +36,17 @@ export function LossReasonModal({
     }
   }, [open, clientName]);
 
+  useEffect(() => {
+    if (!open) return;
+    function onKeyDown(ev: KeyboardEvent) {
+      if (ev.key === "Escape" && !loading) {
+        onCancel();
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, loading, onCancel]);
+
   if (!open) return null;
 
   function handleSubmit(e: React.FormEvent) {
@@ -57,6 +68,9 @@ export function LossReasonModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="loss-modal-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !loading) onCancel();
+      }}
     >
       <div className="modal-card">
         <div className="modal-header">

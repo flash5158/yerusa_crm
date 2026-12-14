@@ -19,7 +19,7 @@ export type InvoiceStatus = (typeof INVOICE_STATUSES)[number];
 export const INVOICE_STATUS_LABELS: Record<InvoiceStatus, string> = {
   EMITIDA_LOCAL: "Emitida local (Serie B)",
   BORRADOR: "Borrador e-CF",
-  SIMULADO_ENVIADO: "Borrador guardado (sin envío a DGII)",
+  SIMULADO_ENVIADO: "Simulado enviado (DEMO)",
   ANULADA: "Anulada",
 };
 
@@ -58,6 +58,10 @@ export const CREDIT_NOTE_ITBIS_DAYS_LIMIT = 30;
 
 export function getNcfTypeInfo(code: string): NcfTypeInfo | undefined {
   return NCF_TYPES.find((t) => t.code === code);
+}
+
+export function isValidNcfType(code: string): boolean {
+  return VALID_B_TYPES.has(code) || VALID_E_TYPES.has(code);
 }
 
 export function isValidNcfTypeForSeries(
@@ -202,7 +206,7 @@ export function buildEcfXmlDocument(params: EcfXmlBuildParams): string {
     : "";
 
   const rfceComment = params.isRfce
-    ? "\n<!-- RUTA RFCE (Resumen Factura de Consumo Electrónica < DOP 250,000) — BORRADOR -->"
+    ? "\n<!-- RUTA RFCE (Resumen Factura de Consumo Electrónica < DOP 250,000) — DEMO -->"
     : "";
 
   const referenciaSection = params.referencia
@@ -218,7 +222,7 @@ export function buildEcfXmlDocument(params: EcfXmlBuildParams): string {
     : "";
 
   return `<?xml version="1.0" encoding="UTF-8"?>
-<!-- BORRADOR — SIN ENVÍO A LA DGII — NO VÁLIDO ANTE LA DGII (RNC emisor ${escapeXml(COMPANY_INFO.rnc)}) -->${rfceComment}
+<!-- BORRADOR SIMULADO DEMO — NO VÁLIDO ANTE LA DGII (RNC emisor ${escapeXml(COMPANY_INFO.rnc)}) -->${rfceComment}
 <ECF>
   <Encabezado>
     <Version>1.0</Version>

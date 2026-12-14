@@ -1,12 +1,13 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   COMPANY_INFO,
   NCF_TYPES,
   type TaxTreatment,
+  addDaysDateInput,
   formatCurrency,
   formatDOP,
   formatDateDO,
@@ -73,6 +74,17 @@ const INVOICEABLE_TYPES = NCF_TYPES.filter(
   (t) => t.code !== "B04" && t.code !== "E34"
 );
 
+function formatQuoteInvoiceNotes(q: AcceptedQuoteOption | undefined): string {
+  if (!q) return "";
+  const usdRef =
+    q.currency === "USD" && q.exchangeRate
+      ? `Original ${formatCurrency(q.originalTotal, "USD")} @ tasa ${q.exchangeRate.toFixed(2)} DOP/USD · `
+      : "";
+  return q.notes
+    ? `${q.notes} (${usdRef}Desde cotización ${q.quoteNumber})`
+    : `${usdRef}Emitida desde cotización ${q.quoteNumber}`;
+}
+
 export function NewInvoiceForm({
   clients,
   acceptedQuotes,
@@ -117,7 +129,9 @@ export function NewInvoiceForm({
     "CONTADO"
   );
   const [dueDate, setDueDate] = useState<string>("");
-  const [notes, setNotes] = useState<string>(initialQuote?.notes ?? "");
+  const [notes, setNotes] = useState<string>(() =>
+    formatQuoteInvoiceNotes(initialQuote)
+  );
 
   const [items, setItems] = useState<EditableQuoteItem[]>(
     initialQuote?.items.length
@@ -134,6 +148,13 @@ export function NewInvoiceForm({
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const errorBoxRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (error && errorBoxRef.current) {
+      errorBoxRef.current.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  }, [error]);
 
   function applyClientDefaults(targetClientId: string) {
     const c = clients.find((item) => item.id === targetClientId);
@@ -161,15 +182,7 @@ export function NewInvoiceForm({
         taxTreatment: it.taxTreatment,
       }))
     );
-    const usdRef =
-      q.currency === "USD" && q.exchangeRate
-        ? `Original ${formatCurrency(q.originalTotal, "USD")} @ tasa ${q.exchangeRate.toFixed(2)} DOP/USD · `
-        : "";
-    setNotes(
-      q.notes
-        ? `${q.notes} (${usdRef}Desde cotización ${q.quoteNumber})`
-        : `${usdRef}Emitida desde cotización ${q.quoteNumber}`
-    );
+    setNotes(formatQuoteInvoiceNotes(q));
   }
 
   function handleSeriesChange(nextSeries: "E" | "B") {
@@ -259,11 +272,36 @@ export function NewInvoiceForm({
       );
       return;
     }
+    if (!buyerName.trim()) {
+      setError("Debe indicar el nombre o razón social en factura.");
+      return;
+    }
     if (requiresBuyerRnc && !buyerRncOrCedula.replace(/[^0-9]/g, "")) {
       setError(
         "Para Crédito Fiscal (B01 o E31) debe indicar el RNC o cédula del comprador."
       );
       return;
+    }
+    if (sourceMode === "CLIENT") {
+      if (effectiveItems.length === 0) {
+        setError("Debe agregar al menos una partida a la factura.");
+        return;
+      }
+      for (let i = 0; i < effectiveItems.length; i++) {
+        const it = effectiveItems[i];
+        if (!it.description.trim()) {
+          setError(`La partida #${i + 1} requiere una descripción.`);
+          return;
+        }
+        if (!Number.isFinite(it.quantity) || it.quantity <= 0) {
+          setError(`La cantidad de la partida #${i + 1} debe ser mayor que cero.`);
+          return;
+        }
+        if (!Number.isFinite(it.unitPrice) || it.unitPrice < 0) {
+          setError(`El precio unitario de la partida #${i + 1} debe ser válido.`);
+          return;
+        }
+      }
     }
 
     setSubmitting(true);
@@ -312,7 +350,7 @@ export function NewInvoiceForm({
 
       <div className="page-header">
         <div>
-          <div className="page-eyebrow">Emisión fiscal DGII · Borrador (sin envío a DGII)</div>
+          <div className="page-eyebrow">Emisión fiscal DGII · Modo DEMO</div>
           <h1 className="page-title">Emitir nuevo comprobante</h1>
           <p className="page-subtitle">
             Asigna automáticamente el siguiente NCF / e-NCF de la secuencia
@@ -329,12 +367,17 @@ export function NewInvoiceForm({
       </div>
 
       {error && (
-        <div className="error-box" style={{ marginBottom: 18 }}>
+        <div
+          ref={errorBoxRef}
+          className="error-box"
+          style={{ marginBottom: 18 }}
+          role="alert"
+        >
           {error}
         </div>
       )}
 
-      <form onSubmit={handleSubmit}>
+      <form onSubmit={handleSubmit} noValidate>
         <div className="dossier-grid" style={{ marginBottom: 20 }}>
           <div className="dossier-col">
             {/* Origen y cliente */}
@@ -476,11 +519,14 @@ export function NewInvoiceForm({
                       id="inv-pay"
                       className="field-input"
                       value={paymentType}
-                      onChange={(e) =>
-                        setPaymentType(
-                          e.target.value === "CREDITO" ? "CREDITO" : "CONTADO"
-                        )
-                      }
+                      onChange={(e) => {
+                        const nextPay =
+                          e.target.value === "CREDITO" ? "CREDITO" : "CONTADO";
+                        setPaymentType(nextPay);
+                        if (nextPay === "CREDITO" && !dueDate) {
+                          setDueDate(addDaysDateInput(30));
+                        }
+                      }}
                     >
                       <option value="CONTADO">Contado</option>
                       <option value="CREDITO">Crédito</option>
@@ -489,7 +535,7 @@ export function NewInvoiceForm({
                 </div>
 
                 {paymentType === "CREDITO" && (
-                  <div className="field-group" style={{ marginTop: 14, maxWidth: 260 }}>
+                  <div className="field-group" style={{ marginTop: 14, maxWidth: 280 }}>
                     <label htmlFor="inv-due" className="field-label">
                       Fecha límite de pago
                     </label>
@@ -500,6 +546,21 @@ export function NewInvoiceForm({
                       value={dueDate}
                       onChange={(e) => setDueDate(e.target.value)}
                     />
+                    <div className="chip-row" style={{ marginTop: 6 }}>
+                      {[15, 30].map((days) => {
+                        const target = addDaysDateInput(days);
+                        return (
+                          <button
+                            key={days}
+                            type="button"
+                            className={`chip-btn ${dueDate === target ? "active" : ""}`}
+                            onClick={() => setDueDate(target)}
+                          >
+                            +{days} días
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 )}
               </div>
@@ -529,7 +590,7 @@ export function NewInvoiceForm({
                       />
                       <div>
                         <div className="radio-card-title">
-                          Serie E · Comprobante Electrónico (e-CF — borrador)
+                          Serie E · Comprobante Electrónico (e-CF DEMO)
                         </div>
                         <div className="radio-card-sub">
                           13 caracteres (E + tipo + 10 dígitos). Genera XML v1.0 en
@@ -770,13 +831,12 @@ export function NewInvoiceForm({
               }}
             >
               <strong style={{ color: "var(--ink-navy)" }}>
-                Aviso:
+                Aviso DEMO:
               </strong>{" "}
-              borrador sin envío a la DGII. Se guardará con el RNC{" "}
+              Se emitirá con el RNC{" "}
               <span className="tabular">{COMPANY_INFO.rncFormatted}</span> (
-              {COMPANY_INFO.name}). Para emitir de verdad faltan: certificado
-              digital (.p12), registro como emisor electrónico ante la DGII,
-              secuencias NCF reales autorizadas y clave OFV.
+              {COMPANY_INFO.name}) en entorno DEMO, sin transmisión real a la
+              DGII.
             </div>
 
             <div className="modal-actions">
@@ -791,8 +851,8 @@ export function NewInvoiceForm({
                 {submitting
                   ? "Emitiendo comprobante..."
                   : series === "E"
-                    ? "Guardar borrador e-CF (sin envío a DGII)"
-                    : "Guardar factura serie B (borrador)"}
+                    ? "Emitir borrador e-CF (DEMO)"
+                    : "Emitir factura serie B (DEMO)"}
               </button>
             </div>
           </div>

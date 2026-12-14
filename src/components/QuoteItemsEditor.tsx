@@ -48,6 +48,9 @@ export function QuoteItemsEditor({
   allowCategoryPricing = false,
 }: QuoteItemsEditorProps) {
   const [draftNumbers, setDraftNumbers] = useState<Record<string, string>>({});
+  const [expandedMobileDetails, setExpandedMobileDetails] = useState<
+    Record<number, boolean>
+  >({});
 
   function numKey(index: number, field: string) {
     return `${index}:${field}`;
@@ -307,6 +310,7 @@ export function QuoteItemsEditor({
                             className="field-input field-input-compact tabular"
                             aria-label={`Tarifa adulto partida ${idx + 1}`}
                             value={getNumDisplay(idx, "priceAdult", item.priceAdult ?? 0)}
+                            onFocus={(e) => e.currentTarget.select()}
                             onChange={(e) =>
                               handleNumChange(idx, "priceAdult", e.target.value)
                             }
@@ -326,6 +330,7 @@ export function QuoteItemsEditor({
                             className="field-input field-input-compact tabular"
                             aria-label={`Tarifa niño partida ${idx + 1}`}
                             value={getNumDisplay(idx, "priceChild", item.priceChild ?? 0)}
+                            onFocus={(e) => e.currentTarget.select()}
                             onChange={(e) =>
                               handleNumChange(idx, "priceChild", e.target.value)
                             }
@@ -345,6 +350,7 @@ export function QuoteItemsEditor({
                             className="field-input field-input-compact tabular"
                             aria-label={`Tarifa infante partida ${idx + 1}`}
                             value={getNumDisplay(idx, "priceInfant", item.priceInfant ?? 0)}
+                            onFocus={(e) => e.currentTarget.select()}
                             onChange={(e) =>
                               handleNumChange(idx, "priceInfant", e.target.value)
                             }
@@ -366,6 +372,7 @@ export function QuoteItemsEditor({
                           style={{ width: 72 }}
                           aria-label={`Cantidad partida ${idx + 1}`}
                           value={getNumDisplay(idx, "quantity", item.quantity)}
+                          onFocus={(e) => e.currentTarget.select()}
                           onChange={(e) =>
                             handleNumChange(idx, "quantity", e.target.value)
                           }
@@ -383,6 +390,7 @@ export function QuoteItemsEditor({
                           className="field-input field-input-compact tabular"
                           aria-label={`Precio unitario partida ${idx + 1}`}
                           value={getNumDisplay(idx, "unitPrice", item.unitPrice)}
+                          onFocus={(e) => e.currentTarget.select()}
                           onChange={(e) =>
                             handleNumChange(idx, "unitPrice", e.target.value)
                           }
@@ -479,55 +487,87 @@ export function QuoteItemsEditor({
                   />
                 </div>
 
-                {allowCategoryPricing && (
-                  <>
-                    <div className="field-group">
-                      <label className="field-label">
-                        Artículo (opcional)
-                      </label>
-                      <input
-                        type="text"
-                        disabled={disabled}
-                        className="field-input"
-                        placeholder="Ej.: ISLA SAONA MIX"
-                        value={item.article ?? ""}
-                        onChange={(e) =>
-                          updateRow(idx, { article: e.target.value || null })
+                {allowCategoryPricing && (() => {
+                  const hasOptionalItemData = Boolean(
+                    item.article || item.serviceDate || item.serviceSchedule
+                  );
+                  const isDetailsOpen =
+                    expandedMobileDetails[idx] ?? hasOptionalItemData;
+                  return (
+                    <div>
+                      <button
+                        type="button"
+                        className="optional-section-toggle"
+                        style={{ marginTop: 4 }}
+                        aria-expanded={isDetailsOpen}
+                        onClick={() =>
+                          setExpandedMobileDetails((prev) => ({
+                            ...prev,
+                            [idx]: !isDetailsOpen,
+                          }))
                         }
-                      />
-                    </div>
+                      >
+                        <span>
+                          {isDetailsOpen ? "▾" : "▸"} Detalles opcionales
+                          (artículo, fecha, horario)
+                        </span>
+                      </button>
+                      {isDetailsOpen && (
+                        <div style={{ marginTop: 10 }}>
+                          <div className="field-group" style={{ marginBottom: 10 }}>
+                            <label className="field-label">
+                              Artículo (opcional)
+                            </label>
+                            <input
+                              type="text"
+                              disabled={disabled}
+                              className="field-input"
+                              placeholder="Ej.: ISLA SAONA MIX"
+                              value={item.article ?? ""}
+                              onChange={(e) =>
+                                updateRow(idx, { article: e.target.value || null })
+                              }
+                            />
+                          </div>
 
-                    <div className="form-grid-2">
-                      <div className="field-group">
-                        <label className="field-label">Fecha del servicio</label>
-                        <input
-                          type="date"
-                          disabled={disabled}
-                          className="field-input tabular"
-                          value={item.serviceDate ?? ""}
-                          onChange={(e) =>
-                            updateRow(idx, { serviceDate: e.target.value || null })
-                          }
-                        />
-                      </div>
-                      <div className="field-group">
-                        <label className="field-label">Horario (desde/hasta)</label>
-                        <input
-                          type="text"
-                          disabled={disabled}
-                          className="field-input"
-                          placeholder="Ej.: 10:30 - 17:30"
-                          value={item.serviceSchedule ?? ""}
-                          onChange={(e) =>
-                            updateRow(idx, {
-                              serviceSchedule: e.target.value || null,
-                            })
-                          }
-                        />
-                      </div>
+                          <div className="form-grid-2">
+                            <div className="field-group">
+                              <label className="field-label">Fecha del servicio</label>
+                              <input
+                                type="date"
+                                disabled={disabled}
+                                className="field-input tabular"
+                                value={item.serviceDate ?? ""}
+                                onChange={(e) =>
+                                  updateRow(idx, {
+                                    serviceDate: e.target.value || null,
+                                  })
+                                }
+                              />
+                            </div>
+                            <div className="field-group">
+                              <label className="field-label">
+                                Horario (desde/hasta)
+                              </label>
+                              <input
+                                type="text"
+                                disabled={disabled}
+                                className="field-input"
+                                placeholder="Ej.: 10:30 - 17:30"
+                                value={item.serviceSchedule ?? ""}
+                                onChange={(e) =>
+                                  updateRow(idx, {
+                                    serviceSchedule: e.target.value || null,
+                                  })
+                                }
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      )}
                     </div>
-                  </>
-                )}
+                  );
+                })()}
 
                 {allowCategoryPricing && (
                   <div className="field-group">
@@ -563,6 +603,7 @@ export function QuoteItemsEditor({
                           disabled={disabled}
                           className="field-input tabular"
                           value={getNumDisplay(idx, "priceAdult", item.priceAdult ?? 0)}
+                          onFocus={(e) => e.currentTarget.select()}
                           onChange={(e) =>
                             handleNumChange(idx, "priceAdult", e.target.value)
                           }
@@ -583,6 +624,7 @@ export function QuoteItemsEditor({
                           disabled={disabled}
                           className="field-input tabular"
                           value={getNumDisplay(idx, "priceChild", item.priceChild ?? 0)}
+                          onFocus={(e) => e.currentTarget.select()}
                           onChange={(e) =>
                             handleNumChange(idx, "priceChild", e.target.value)
                           }
@@ -603,6 +645,7 @@ export function QuoteItemsEditor({
                           disabled={disabled}
                           className="field-input tabular"
                           value={getNumDisplay(idx, "priceInfant", item.priceInfant ?? 0)}
+                          onFocus={(e) => e.currentTarget.select()}
                           onChange={(e) =>
                             handleNumChange(idx, "priceInfant", e.target.value)
                           }
@@ -630,6 +673,7 @@ export function QuoteItemsEditor({
                         disabled={disabled}
                         className="field-input tabular"
                         value={getNumDisplay(idx, "quantity", item.quantity)}
+                        onFocus={(e) => e.currentTarget.select()}
                         onChange={(e) =>
                           handleNumChange(idx, "quantity", e.target.value)
                         }
@@ -650,6 +694,7 @@ export function QuoteItemsEditor({
                         disabled={disabled}
                         className="field-input tabular"
                         value={getNumDisplay(idx, "unitPrice", item.unitPrice)}
+                        onFocus={(e) => e.currentTarget.select()}
                         onChange={(e) =>
                           handleNumChange(idx, "unitPrice", e.target.value)
                         }

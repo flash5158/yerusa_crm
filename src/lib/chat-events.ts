@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 
-export interface ChatMessageCreatedEvent {
+export interface ChatStreamEvent {
   type: "message_created";
   threadId: string;
   threadType: "DIRECTO" | "GRUPAL";
@@ -12,30 +12,7 @@ export interface ChatMessageCreatedEvent {
   timestamp: string;
 }
 
-export interface ChatThreadReadEvent {
-  type: "thread_read";
-  threadId: string;
-  threadType: "DIRECTO" | "GRUPAL";
-  adminId: string | null;
-  sellerId: string | null;
-  userId: string;
-  lastReadAt: string;
-  timestamp: string;
-}
-
-export type ChatStreamEvent = ChatMessageCreatedEvent | ChatThreadReadEvent;
-
-export type ChatStreamEventInput =
-  | Omit<ChatMessageCreatedEvent, "timestamp">
-  | Omit<ChatThreadReadEvent, "timestamp">;
-
-export interface ChatPresenceEvent {
-  onlineUserIds: string[];
-  timestamp: string;
-}
-
 const EVENT_NAME = "chat:event";
-const PRESENCE_EVENT_NAME = "chat:presence";
 
 const globalForChat = globalThis as unknown as {
   chatBus?: EventEmitter;
@@ -50,7 +27,7 @@ function getChatBus(): EventEmitter {
   return globalForChat.chatBus;
 }
 
-export function emitChatEvent(event: ChatStreamEventInput) {
+export function emitChatEvent(event: Omit<ChatStreamEvent, "timestamp">) {
   const payload: ChatStreamEvent = {
     ...event,
     timestamp: new Date().toISOString(),
@@ -65,23 +42,5 @@ export function subscribeChatEvents(
   bus.on(EVENT_NAME, listener);
   return () => {
     bus.off(EVENT_NAME, listener);
-  };
-}
-
-export function emitPresenceEvent(onlineUserIds: string[]) {
-  const payload: ChatPresenceEvent = {
-    onlineUserIds,
-    timestamp: new Date().toISOString(),
-  };
-  getChatBus().emit(PRESENCE_EVENT_NAME, payload);
-}
-
-export function subscribePresenceEvents(
-  listener: (event: ChatPresenceEvent) => void
-): () => void {
-  const bus = getChatBus();
-  bus.on(PRESENCE_EVENT_NAME, listener);
-  return () => {
-    bus.off(PRESENCE_EVENT_NAME, listener);
   };
 }

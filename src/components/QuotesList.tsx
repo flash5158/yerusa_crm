@@ -9,6 +9,7 @@ import {
   formatCurrency,
   formatDOP,
   formatDateDO,
+  normalizeSearchText,
   round2,
 } from "@/lib/constants";
 import { QUOTE_STATUS_BADGE, QUOTE_STATUS_LABELS } from "@/lib/quotes";
@@ -79,7 +80,7 @@ export function QuotesList({
   const router = useRouter();
   const searchParams = useSearchParams();
 
-  const [quotes, setQuotes] = useState<QuoteListRow[]>(initialQuotes);
+  const quotes = initialQuotes;
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [currencyFilter, setCurrencyFilter] = useState("");
@@ -89,9 +90,16 @@ export function QuotesList({
     string | undefined
   >(undefined);
 
-  useEffect(() => {
-    setQuotes(initialQuotes);
-  }, [initialQuotes]);
+  const lastUsdRate = useMemo(() => {
+    const found = quotes.find(
+      (q) => q.currency === "USD" && q.exchangeRate && q.exchangeRate > 0
+    );
+    return found?.exchangeRate ?? null;
+  }, [quotes]);
+
+  const hasActiveFilters = Boolean(
+    search.trim() || statusFilter || currencyFilter || vendorFilter
+  );
 
   useEffect(() => {
     if (searchParams.get("new") === "1") {
@@ -102,7 +110,7 @@ export function QuotesList({
   }, [searchParams]);
 
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = normalizeSearchText(search);
     return quotes.filter((item) => {
       if (statusFilter && item.status !== statusFilter) return false;
       if (currencyFilter && item.currency !== currencyFilter) return false;
@@ -110,15 +118,16 @@ export function QuotesList({
         return false;
       }
       if (!q) return true;
-      const haystack = [
-        item.orderNumber ?? "",
-        item.quoteNumber,
-        item.client.name,
-        item.client.contactName ?? "",
-        item.notes ?? "",
-      ]
-        .join(" ")
-        .toLowerCase();
+      const haystack = normalizeSearchText(
+        [
+          item.orderNumber ?? "",
+          item.quoteNumber,
+          item.client.name,
+          item.client.contactName ?? "",
+          item.notes ?? "",
+          item.travelersSummary ?? "",
+        ].join(" ")
+      );
       return haystack.includes(q);
     });
   }, [quotes, search, statusFilter, currencyFilter, vendorFilter, isAdmin]);
@@ -207,7 +216,7 @@ export function QuotesList({
                   acceptedSummary.usd,
                   "USD"
                 )} · Eq. DOP: ${formatDOP(acceptedSummary.dopEquivTotal)}`
-              : isAdmin ? "Listas para facturar B02 o E32" : "Sin aceptadas en USD"}
+              : isAdmin ? "Listas para facturar B02 o E32" : "Aprobadas por el cliente"}
           </div>
         </div>
       </section>
@@ -282,6 +291,22 @@ export function QuotesList({
                 ))}
               </select>
             </div>
+          )}
+
+          {hasActiveFilters && (
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              style={{ alignSelf: "flex-end" }}
+              onClick={() => {
+                setSearch("");
+                setStatusFilter("");
+                setCurrencyFilter("");
+                setVendorFilter("");
+              }}
+            >
+              Limpiar filtros
+            </button>
           )}
         </div>
       </div>
@@ -528,6 +553,7 @@ export function QuotesList({
         open={modalOpen}
         clients={clients}
         defaultClientId={preselectedClientId}
+        lastUsdRate={lastUsdRate}
         onClose={() => setModalOpen(false)}
         onCreated={(newId) => {
           setModalOpen(false);

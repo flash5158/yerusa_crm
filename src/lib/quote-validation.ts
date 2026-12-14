@@ -1,19 +1,21 @@
 import {
+  birthDateFromAge,
+  calculateAgeAtDate,
+  isIdentifiedTravelerIndex,
+  isLeadTravelerIndex,
   isValidTaxTreatment,
   isValidTravelerCategory,
   isValidTravelerDocType,
   isValidTravelerRelationship,
+  joinTravelerFullName,
+  parseTravelerAge,
+  suggestCategoryFromAge,
   type QuoteItemInput,
 } from "./quotes";
 import type {
   TravelerCategory,
   TravelerDocType,
   TravelerRelationship,
-} from "./constants";
-import {
-  isValidCalendarDateString,
-  leadingCalendarDate,
-  todayRdDateString,
 } from "./constants";
 
 export interface ValidatedTravelerInput {
@@ -24,6 +26,10 @@ export interface ValidatedTravelerInput {
   category: TravelerCategory;
   relationship: TravelerRelationship;
   order: number;
+}
+
+export interface ValidateQuoteTravelersOptions {
+  referenceDate?: Date | string | null;
 }
 
 function parseOptionalNullablePrice(val: unknown): number | null | "INVALID" {
@@ -79,12 +85,12 @@ export function validateQuoteItemsPayload(
     const quantity = usesCategory ? 1 : Number(raw?.quantity);
     const unitPrice = usesCategory ? 0 : Number(raw?.unitPrice);
 
-    if (!usesCategory && (!Number.isFinite(quantity) || quantity <= 0)) {
+    if (!usesCategory && (Number.isNaN(quantity) || quantity <= 0)) {
       return {
         error: `La cantidad de la partida #${i + 1} debe ser mayor que cero.`,
       };
     }
-    if (!usesCategory && (!Number.isFinite(unitPrice) || unitPrice < 0)) {
+    if (!usesCategory && (Number.isNaN(unitPrice) || unitPrice < 0)) {
       return {
         error: `El precio unitario de la partida #${i + 1} debe ser válido.`,
       };
@@ -126,7 +132,8 @@ export function validateQuoteItemsPayload(
 }
 
 export function validateQuoteTravelersPayload(
-  rawTravelers: unknown[]
+  rawTravelers: unknown[],
+  options?: ValidateQuoteTravelersOptions
 ):
   | { travelers: ValidatedTravelerInput[]; error?: never }
   | { travelers?: never; error: string } {
@@ -136,55 +143,46 @@ export function validateQuoteTravelersPayload(
     };
   }
 
+  const refDate = options?.referenceDate ?? new Date();
   const travelers: ValidatedTravelerInput[] = [];
   const seenDocs = new Set<string>();
 
   for (let i = 0; i < rawTravelers.length; i++) {
     const raw = rawTravelers[i] as Record<string, unknown> | null | undefined;
-    const fullName =
-      typeof raw?.fullName === "string" ? raw.fullName.trim() : "";
-    if (!fullName) {
-      return { error: `El viajero #${i + 1} requiere nombre completo.` };
-    }
+    const isLead = isLeadTravelerIndex(i);
+    const isIdentified = isIdentifiedTravelerIndex(i);
 
-    const docTypeRaw =
-      typeof raw?.docType === "string"
-        ? raw.docType.trim().toUpperCase()
-        : "CEDULA";
-    if (!isValidTravelerDocType(docTypeRaw)) {
-      return {
-        error: `El tipo de documento del viajero #${i + 1} debe ser CEDULA o PASAPORTE.`,
-      };
-    }
-
-    const docNumber =
-      typeof raw?.docNumber === "string" && raw.docNumber.trim()
-        ? raw.docNumber.trim()
-        : null;
-
-    if (docNumber) {
-      const normalized = `${docTypeRaw}:${docNumber
-        .replace(/[\s-]+/g, "")
-        .toUpperCase()}`;
-      if (seenDocs.has(normalized)) {
-        return {
-          error: `Documento duplicado dentro de la cotización: ${docTypeRaw} ${docNumber}. Cada viajero debe tener un documento único.`,
-        };
+    let fullName = "";
+    if (raw?.firstName !== undefined || raw?.lastName !== undefined) {
+      const firstName =
+        typeof raw?.firstName === "string" ? raw.firstName.trim() : "";
+      const lastName =
+        typeof raw?.lastName === "string" ? raw.lastName.trim() : "";
+      if (!firstName) {
+        return { error: `El viajero #${i + 1} requiere nombre.` };
       }
-      seenDocs.add(normalized);
+      if (!lastName) {
+        return { error: `El viajero #${i + 1} requiere apellido.` };
+      }
+      fullName = joinTravelerFullName(firstName, lastName);
+    } else {
+      fullName =
+        typeof raw?.fullName === "string"
+          ? raw.fullName.trim().replace(/\s+/g, " ")
+          : "";
+      const tokens = fullName ? fullName.split(" ") : [];
+      if (tokens.length < 2) {
+        return { error: `El viajero #${i + 1} requiere nombre y apellido.` };
+      }
     }
 
     let birthDate: Date | null = null;
-    if (typeof raw?.birthDate === "string" && raw.birthDate.trim()) {
+    if (
+      isIdentified &&
+      typeof raw?.birthDate === "string" &&
+      raw.birthDate.trim()
+    ) {
       const rawDate = raw.birthDate.trim();
-      // N-04: "2026-02-30" no existe; rechazarla en vez de dejar que
-      // `new Date()` la convierta silenciosamente en 2026-03-02.
-      const leading = leadingCalendarDate(rawDate);
-      if (leading && !isValidCalendarDateString(leading)) {
-        return {
-          error: `La fecha de nacimiento del viajero #${i + 1} no es una fecha real (por ejemplo, 2026-02-30 no existe).`,
-        };
-      }
       const parsed = /^\d{4}-\d{2}-\d{2}$/.test(rawDate)
         ? new Date(`${rawDate}T00:00:00.000Z`)
         : new Date(rawDate);
@@ -193,9 +191,7 @@ export function validateQuoteTravelersPayload(
           error: `La fecha de nacimiento del viajero #${i + 1} no es válida.`,
         };
       }
-      // N-12: el servidor no puede aceptar una fecha de nacimiento futura;
-      // antes solo lo bloqueaba el formulario del cliente.
-      if (parsed.toISOString().slice(0, 10) > todayRdDateString()) {
+      if (parsed.getTime() > Date.now() + 24 * 60 * 60 * 1000) {
         return {
           error: `La fecha de nacimiento del viajero #${i + 1} no puede ser futura.`,
         };
@@ -203,38 +199,121 @@ export function validateQuoteTravelersPayload(
       birthDate = parsed;
     }
 
-    const categoryRaw =
-      typeof raw?.category === "string"
-        ? raw.category.trim().toUpperCase()
-        : "ADULTO";
-    if (!isValidTravelerCategory(categoryRaw)) {
+    const hasRawAge =
+      raw?.age !== undefined &&
+      raw?.age !== null &&
+      String(raw.age).trim() !== "";
+
+    let age: number;
+    if (hasRawAge) {
+      const parsedAge = parseTravelerAge(raw?.age);
+      if (parsedAge === null) {
+        return {
+          error: `La edad del viajero #${i + 1} debe ser un número entero entre 0 y 120.`,
+        };
+      }
+      age = parsedAge;
+      if (birthDate === null || calculateAgeAtDate(birthDate, refDate) !== age) {
+        birthDate = birthDateFromAge(age, refDate);
+      }
+    } else if (birthDate !== null) {
+      const computedAge = calculateAgeAtDate(birthDate, refDate);
+      if (computedAge === null || computedAge < 0 || computedAge > 120) {
+        return {
+          error: `La edad del viajero #${i + 1} no es válida.`,
+        };
+      }
+      age = computedAge;
+    } else {
       return {
-        error: `La categoría del viajero #${i + 1} debe ser ADULTO, NINO o INFANTE.`,
+        error: `El viajero #${i + 1} requiere indicar la edad.`,
       };
     }
 
-    const relRaw =
-      typeof raw?.relationship === "string"
-        ? raw.relationship.trim().toUpperCase()
-        : "TITULAR";
-    if (!isValidTravelerRelationship(relRaw)) {
-      return {
-        error: `El parentesco del viajero #${i + 1} no es válido.`,
-      };
+    let docType: TravelerDocType = "CEDULA";
+    let docNumber: string | null = null;
+
+    if (isIdentified) {
+      const docTypeRaw =
+        typeof raw?.docType === "string" && raw.docType.trim()
+          ? raw.docType.trim().toUpperCase()
+          : "CEDULA";
+      if (!isValidTravelerDocType(docTypeRaw)) {
+        return {
+          error: `El tipo de documento del viajero #${i + 1} debe ser CEDULA o PASAPORTE.`,
+        };
+      }
+      docType = docTypeRaw;
+
+      docNumber =
+        typeof raw?.docNumber === "string" && raw.docNumber.trim()
+          ? raw.docNumber.trim()
+          : null;
+
+      if (isLead && !docNumber) {
+        return {
+          error:
+            "El primer viajero (líder del grupo) requiere número de documento (cédula o pasaporte).",
+        };
+      }
+
+      if (docNumber) {
+        const normalized = `${docType}:${docNumber
+          .replace(/[\s-]+/g, "")
+          .toUpperCase()}`;
+        if (seenDocs.has(normalized)) {
+          return {
+            error: `Documento duplicado dentro de la cotización: ${docType} ${docNumber}. Cada viajero debe tener un documento único.`,
+          };
+        }
+        seenDocs.add(normalized);
+      }
+    }
+
+    let category: TravelerCategory = suggestCategoryFromAge(age);
+    if (
+      isIdentified &&
+      typeof raw?.category === "string" &&
+      raw.category.trim()
+    ) {
+      const categoryRaw = raw.category.trim().toUpperCase();
+      if (!isValidTravelerCategory(categoryRaw)) {
+        return {
+          error: `La categoría del viajero #${i + 1} debe ser ADULTO, NINO o INFANTE.`,
+        };
+      }
+      category = categoryRaw;
+    }
+
+    let relationship: TravelerRelationship = isLead ? "TITULAR" : "OTRO";
+    if (
+      isIdentified &&
+      typeof raw?.relationship === "string" &&
+      raw.relationship.trim()
+    ) {
+      const relRaw = raw.relationship.trim().toUpperCase();
+      if (!isValidTravelerRelationship(relRaw)) {
+        return {
+          error: `El parentesco del viajero #${i + 1} no es válido.`,
+        };
+      }
+      relationship = relRaw;
     }
 
     const orderNum =
-      typeof raw?.order === "number" && Number.isInteger(raw.order) && raw.order > 0
+      typeof raw?.order === "number" &&
+      Number.isInteger(raw.order) &&
+      raw.order > 0
         ? raw.order
         : i + 1;
 
     travelers.push({
       fullName,
-      docType: docTypeRaw,
+      docType,
       docNumber,
       birthDate,
-      category: categoryRaw,
-      relationship: relRaw,
+      category,
+      relationship,
       order: orderNum,
     });
   }
@@ -253,12 +332,6 @@ export function parseOptionalUtcDate(
   }
   const trimmed = raw.trim();
   if (!trimmed) return { date: null };
-  // N-04: rechazar fechas de calendario inexistentes ("2026-02-30") en vez
-  // de dejar que `new Date()` las convierta en 2026-03-02 sin avisar.
-  const leading = leadingCalendarDate(trimmed);
-  if (leading && !isValidCalendarDateString(leading)) {
-    return { error: "La fecha indicada no es una fecha real." };
-  }
   const parsed = /^\d{4}-\d{2}-\d{2}$/.test(trimmed)
     ? new Date(`${trimmed}T00:00:00.000Z`)
     : new Date(trimmed);

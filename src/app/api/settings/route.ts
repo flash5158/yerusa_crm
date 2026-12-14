@@ -84,14 +84,7 @@ export async function PATCH(request: NextRequest) {
         preview,
       },
     });
-  } catch (err) {
-    // AUD-08: un JSON malformado es un 400 del cliente, no un 500.
-    if (err instanceof SyntaxError) {
-      return NextResponse.json(
-        { error: "El cuerpo de la solicitud no es un JSON válido." },
-        { status: 400 }
-      );
-    }
+  } catch {
     return NextResponse.json(
       { error: "No se pudo guardar la configuración de numeración." },
       { status: 500 }

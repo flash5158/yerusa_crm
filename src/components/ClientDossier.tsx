@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -8,21 +8,18 @@ import {
   STAGE_LABELS,
   STAGE_SHORT_LABELS,
   type PipelineStage,
+  addDaysDateInput,
+  buildWhatsAppHref,
   formatCurrency,
   formatDOP,
   formatDateDO,
   formatDateTimeDO,
   validateRncOrCedula,
 } from "@/lib/constants";
-import { ACTIVITY_ACTION_BADGE, ACTIVITY_ACTION_LABELS } from "@/lib/activity-labels";
-import {
-  INVOICE_STATUS_BADGE,
-  INVOICE_STATUS_LABELS,
-  type InvoiceStatus,
-} from "@/lib/invoices";
+import { ACTIVITY_ACTION_BADGE, ACTIVITY_ACTION_LABELS } from "@/lib/activity";
+import { INVOICE_STATUS_LABELS, type InvoiceStatus } from "@/lib/invoices";
 import { QUOTE_STATUS_BADGE, QUOTE_STATUS_LABELS } from "@/lib/quotes";
 import type { QuoteStatus } from "@/lib/constants";
-import { redirectToLoginIfUnauthorized } from "@/lib/client-api";
 import { ClientFormModal } from "./ClientFormModal";
 import { LossReasonModal } from "./LossReasonModal";
 
@@ -120,12 +117,22 @@ function stageBadgeClass(stage: string): string {
   }
 }
 
+const FOLLOWUP_NOTE_PRESETS = [
+  "Llamar para seguimiento",
+  "Enviar cotización por WhatsApp",
+  "Confirmar pago / reserva",
+];
+
 function defaultTomorrowInput(): string {
-  const d = new Date(Date.now() + 24 * 60 * 60 * 1000);
-  const yyyy = d.getFullYear();
-  const mm = String(d.getMonth() + 1).padStart(2, "0");
-  const dd = String(d.getDate()).padStart(2, "0");
-  return `${yyyy}-${mm}-${dd}`;
+  return addDaysDateInput(1);
+}
+
+function normalizeDocUrl(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(trimmed)) return trimmed; // deja que el backend rechace esquemas inseguros
+  return `https://${trimmed}`;
 }
 
 export function ClientDossier({
@@ -155,8 +162,6 @@ export function ClientDossier({
   const [stageSaving, setStageSaving] = useState(false);
   const [lossModalOpen, setLossModalOpen] = useState(false);
   const [lossError, setLossError] = useState<string | null>(null);
-  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
-  const [deleteModalError, setDeleteModalError] = useState<string | null>(null);
   const [pageError, setPageError] = useState<string | null>(null);
 
   // Inline request & notes quick editor
@@ -164,10 +169,6 @@ export function ClientDossier({
     initialClient.requestSummary ?? ""
   );
   const [notesDraft, setNotesDraft] = useState(initialClient.notes ?? "");
-  const lastSavedRequestRef = useRef(initialClient.requestSummary ?? "");
-  const lastSavedNotesRef = useRef(initialClient.notes ?? "");
-  const requestDraftRef = useRef(initialClient.requestSummary ?? "");
-  const notesDraftRef = useRef(initialClient.notes ?? "");
   const [savingNotes, setSavingNotes] = useState(false);
   const [notesSavedMsg, setNotesSavedMsg] = useState<string | null>(null);
 
@@ -176,13 +177,6 @@ export function ClientDossier({
   const [fuNote, setFuNote] = useState("");
   const [fuSaving, setFuSaving] = useState(false);
   const [busyFollowUpId, setBusyFollowUpId] = useState<string | null>(null);
-  const [deleteFollowUpTarget, setDeleteFollowUpTarget] = useState<{
-    id: string;
-    note: string;
-  } | null>(null);
-  const [deleteFollowUpError, setDeleteFollowUpError] = useState<string | null>(
-    null
-  );
 
   // Document form
   const [docName, setDocName] = useState("");
@@ -190,11 +184,6 @@ export function ClientDossier({
   const [docNote, setDocNote] = useState("");
   const [docSaving, setDocSaving] = useState(false);
   const [busyDocId, setBusyDocId] = useState<string | null>(null);
-  const [deleteDocTarget, setDeleteDocTarget] = useState<{
-    id: string;
-    name: string;
-  } | null>(null);
-  const [deleteDocError, setDeleteDocError] = useState<string | null>(null);
 
   const [deletingClient, setDeletingClient] = useState(false);
 
@@ -214,16 +203,12 @@ export function ClientDossier({
   }, [client.followUps]);
 
   async function reloadClient() {
-    try {
-      const res = await fetch(`/api/clients/${client.id}`);
-      if (!res.ok) {
-        redirectToLoginIfUnauthorized(res, router);
-        return;
-      }
-      const data = await res.json().catch(() => null);
-      const c = data?.client;
-      if (!c) return;
-      setClient({
+    const res = await fetch(`/api/clients/${client.id}`);
+    if (!res.ok) return;
+    const data = await res.json();
+    const c = data.client;
+    if (!c) return;
+    setClient({
       id: c.id,
       name: c.name,
       contactName: c.contactName,
@@ -318,26 +303,10 @@ export function ClientDossier({
           createdAt: a.createdAt,
         })
       ),
-      });
-      const serverRequest = c.requestSummary ?? "";
-      const serverNotes = c.notes ?? "";
-      const isRequestDirty =
-        requestDraftRef.current !== lastSavedRequestRef.current;
-      const isNotesDirty = notesDraftRef.current !== lastSavedNotesRef.current;
-      lastSavedRequestRef.current = serverRequest;
-      lastSavedNotesRef.current = serverNotes;
-      if (!isRequestDirty) {
-        requestDraftRef.current = serverRequest;
-        setRequestDraft(serverRequest);
-      }
-      if (!isNotesDirty) {
-        notesDraftRef.current = serverNotes;
-        setNotesDraft(serverNotes);
-      }
-      router.refresh();
-    } catch {
-      return;
-    }
+    });
+    setRequestDraft(c.requestSummary ?? "");
+    setNotesDraft(c.notes ?? "");
+    router.refresh();
   }
 
   async function submitStageChange(toStage: PipelineStage, reason?: string) {
@@ -351,8 +320,7 @@ export function ClientDossier({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ toStage, reason }),
       });
-      if (redirectToLoginIfUnauthorized(res, router)) return false;
-      const data = await res.json().catch(() => ({}));
+      const data = await res.json();
       if (!res.ok) {
         const msg = data.error || "No se pudo cambiar la etapa.";
         if (toStage === "PERDIDO") setLossError(msg);
@@ -396,13 +364,10 @@ export function ClientDossier({
           notes: notesDraft,
         }),
       });
-      if (redirectToLoginIfUnauthorized(res, router)) return;
-      const data = await res.json().catch(() => ({}));
+      const data = await res.json();
       if (!res.ok) {
         setPageError(data.error || "No se pudieron guardar las notas.");
       } else {
-        lastSavedRequestRef.current = requestDraftRef.current;
-        lastSavedNotesRef.current = notesDraftRef.current;
         setNotesSavedMsg("Solicitud y notas guardadas.");
         await reloadClient();
       }
@@ -436,8 +401,7 @@ export function ClientDossier({
           note: trimmedNote,
         }),
       });
-      if (redirectToLoginIfUnauthorized(res, router)) return;
-      const data = await res.json().catch(() => ({}));
+      const data = await res.json();
       if (!res.ok) {
         setPageError(data.error || "No se pudo programar el seguimiento.");
       } else {
@@ -463,7 +427,6 @@ export function ClientDossier({
           body: JSON.stringify({ done: nextDone }),
         }
       );
-      if (redirectToLoginIfUnauthorized(res, router)) return;
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
         setPageError(data.error || "No se pudo actualizar el seguimiento.");
@@ -477,32 +440,22 @@ export function ClientDossier({
     }
   }
 
-  async function handleDeleteFollowUp() {
-    if (!deleteFollowUpTarget) return;
-    const followUpId = deleteFollowUpTarget.id;
+  async function handleDeleteFollowUp(followUpId: string) {
     setBusyFollowUpId(followUpId);
     setPageError(null);
-    setDeleteFollowUpError(null);
     try {
       const res = await fetch(
         `/api/clients/${client.id}/followups/${followUpId}`,
         { method: "DELETE" }
       );
-      if (redirectToLoginIfUnauthorized(res, router)) return;
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
-        const msg = data.error || "No se pudo eliminar el seguimiento.";
-        setDeleteFollowUpError(msg);
-        setPageError(msg);
+        setPageError(data.error || "No se pudo eliminar el seguimiento.");
         return;
       }
-      setDeleteFollowUpTarget(null);
-      setDeleteFollowUpError(null);
       await reloadClient();
     } catch {
-      const msg = "Error de conexión al eliminar el seguimiento.";
-      setDeleteFollowUpError(msg);
-      setPageError(msg);
+      setPageError("Error de conexión al eliminar el seguimiento.");
     } finally {
       setBusyFollowUpId(null);
     }
@@ -524,12 +477,11 @@ export function ClientDossier({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name: trimmedName,
-          url: docUrl.trim() || null,
+          url: normalizeDocUrl(docUrl),
           note: docNote.trim() || null,
         }),
       });
-      if (redirectToLoginIfUnauthorized(res, router)) return;
-      const data = await res.json().catch(() => ({}));
+      const data = await res.json();
       if (!res.ok) {
         setPageError(data.error || "No se pudo agregar el documento.");
       } else {
@@ -545,128 +497,61 @@ export function ClientDossier({
     }
   }
 
-  async function handleDeleteDocument() {
-    if (!deleteDocTarget) return;
-    const docId = deleteDocTarget.id;
+  async function handleDeleteDocument(docId: string) {
     setBusyDocId(docId);
     setPageError(null);
-    setDeleteDocError(null);
     try {
       const res = await fetch(`/api/clients/${client.id}/documents/${docId}`, {
         method: "DELETE",
       });
-      if (redirectToLoginIfUnauthorized(res, router)) return;
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
-        const msg = data.error || "No se pudo eliminar el documento.";
-        setDeleteDocError(msg);
-        setPageError(msg);
+        setPageError(data.error || "No se pudo eliminar el documento.");
         return;
       }
-      setDeleteDocTarget(null);
-      setDeleteDocError(null);
       await reloadClient();
     } catch {
-      const msg = "Error de conexión al eliminar el documento.";
-      setDeleteDocError(msg);
-      setPageError(msg);
+      setPageError("Error de conexión al eliminar el documento.");
     } finally {
       setBusyDocId(null);
     }
   }
 
-  useEffect(() => {
-    if (!deleteFollowUpTarget && !deleteDocTarget) return;
-    function onKeyDown(e: KeyboardEvent) {
-      if (e.key !== "Escape") return;
-      if (deleteFollowUpTarget && busyFollowUpId !== deleteFollowUpTarget.id) {
-        setDeleteFollowUpTarget(null);
-        setDeleteFollowUpError(null);
-      }
-      if (deleteDocTarget && busyDocId !== deleteDocTarget.id) {
-        setDeleteDocTarget(null);
-        setDeleteDocError(null);
-      }
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [deleteFollowUpTarget, deleteDocTarget, busyFollowUpId, busyDocId]);
-
-  useEffect(() => {
-    if (!deleteModalOpen) return;
-    function onKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape" && !deletingClient) {
-        setDeleteModalOpen(false);
-        setDeleteModalError(null);
-      }
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [deleteModalOpen, deletingClient]);
-
   async function handleDeleteClient() {
+    if (
+      !window.confirm(
+        `¿Seguro que deseas eliminar la ficha de "${client.name}"? Esta acción no se puede deshacer.`
+      )
+    ) {
+      return;
+    }
     setDeletingClient(true);
     setPageError(null);
-    setDeleteModalError(null);
     try {
       const res = await fetch(`/api/clients/${client.id}`, {
         method: "DELETE",
       });
-      if (redirectToLoginIfUnauthorized(res, router)) return;
-      const data = await res.json().catch(() => ({}));
+      const data = await res.json();
       if (!res.ok) {
-        const msg = data.error || "No se pudo eliminar el cliente.";
-        setDeleteModalError(msg);
-        setPageError(msg);
+        setPageError(data.error || "No se pudo eliminar el cliente.");
         setDeletingClient(false);
         return;
       }
       router.push("/clientes");
       router.refresh();
     } catch {
-      const msg = "Error de conexión al eliminar el cliente.";
-      setDeleteModalError(msg);
-      setPageError(msg);
+      setPageError("Error de conexión al eliminar el cliente.");
       setDeletingClient(false);
     }
   }
 
-  const editInitialValues = useMemo(
-    () => ({
-      id: client.id,
-      name: client.name,
-      contactName: client.contactName ?? "",
-      rncOrCedula: client.rncOrCedula ?? "",
-      clientType:
-        client.clientType === "EMPRESA"
-          ? ("EMPRESA" as const)
-          : ("PERSONA" as const),
-      phone: client.phone ?? "",
-      email: client.email ?? "",
-      address: client.address ?? "",
-      source: client.source ?? "",
-      stage: (PIPELINE_STAGES.includes(client.stage as PipelineStage)
-        ? client.stage
-        : "SOSPECHOSO") as PipelineStage,
-      estimatedValue: String(client.estimatedValue),
-      requestSummary: client.requestSummary ?? "",
-      notes: client.notes ?? "",
-      assignedToId: client.assignedToId,
-    }),
-    [client]
-  );
-
-  const handleClientSaved = useCallback(() => {
-    setEditOpen(false);
-    void reloadClient();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [client.id]);
-
-  const handleEditClose = useCallback(() => setEditOpen(false), []);
-
   const nowTs = Date.now();
   const isNextOverdue =
     nextAction && new Date(nextAction.dueDate).getTime() < nowTs;
+  const isNotesDirty =
+    requestDraft !== (client.requestSummary ?? "") ||
+    notesDraft !== (client.notes ?? "");
+  const whatsappHref = buildWhatsAppHref(client.phone);
 
   return (
     <div>
@@ -728,35 +613,14 @@ export function ClientDossier({
           >
             Editar datos
           </button>
-          {isAdmin ? (
-            <button
-              type="button"
-              className="btn btn-outline"
-              disabled={deletingClient}
-              onClick={() => {
-                setDeleteModalError(null);
-                setDeleteModalOpen(true);
-              }}
-            >
-              {deletingClient ? "Eliminando..." : "Eliminar"}
-            </button>
-          ) : (
-            <div style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-              <button
-                type="button"
-                className="btn btn-outline"
-                disabled
-                title="Solo un administrador puede eliminar clientes"
-              >
-                Eliminar
-              </button>
-              <span
-                style={{ fontSize: 12, color: "var(--ink-muted)" }}
-              >
-                Solo un administrador puede eliminar clientes.
-              </span>
-            </div>
-          )}
+          <button
+            type="button"
+            className="btn btn-outline"
+            disabled={deletingClient}
+            onClick={handleDeleteClient}
+          >
+            {deletingClient ? "Eliminando..." : "Eliminar"}
+          </button>
         </div>
       </div>
 
@@ -834,7 +698,6 @@ export function ClientDossier({
                   placeholder="Destino, fechas de salida y regreso, pasajeros, régimen todo incluido o corporativo..."
                   value={requestDraft}
                   onChange={(e) => {
-                    requestDraftRef.current = e.target.value;
                     setRequestDraft(e.target.value);
                     setNotesSavedMsg(null);
                   }}
@@ -852,7 +715,6 @@ export function ClientDossier({
                   placeholder="Preferencias de hotel, acuerdos de pago o requerimientos fiscales (ej. E31 / B02)..."
                   value={notesDraft}
                   onChange={(e) => {
-                    notesDraftRef.current = e.target.value;
                     setNotesDraft(e.target.value);
                     setNotesSavedMsg(null);
                   }}
@@ -869,10 +731,14 @@ export function ClientDossier({
                 )}
                 <button
                   type="submit"
-                  className="btn btn-outline btn-sm"
+                  className={`btn btn-sm ${isNotesDirty ? "btn-primary" : "btn-outline"}`}
                   disabled={savingNotes}
                 >
-                  {savingNotes ? "Guardando..." : "Guardar solicitud y notas"}
+                  {savingNotes
+                    ? "Guardando..."
+                    : isNotesDirty
+                      ? "Guardar cambios"
+                      : "Guardar solicitud y notas"}
                 </button>
               </div>
             </form>
@@ -923,6 +789,37 @@ export function ClientDossier({
                   {fuSaving ? "Agregando..." : "Programar"}
                 </button>
               </form>
+
+              <div className="chip-row" style={{ marginTop: 10 }} aria-label="Atajos de fecha y acción">
+                {[
+                  { label: "Hoy", days: 0 },
+                  { label: "Mañana", days: 1 },
+                  { label: "+3 días", days: 3 },
+                  { label: "+1 semana", days: 7 },
+                ].map((opt) => {
+                  const target = addDaysDateInput(opt.days);
+                  return (
+                    <button
+                      key={opt.label}
+                      type="button"
+                      className={`chip-btn ${fuDate === target ? "active" : ""}`}
+                      onClick={() => setFuDate(target)}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+                {FOLLOWUP_NOTE_PRESETS.map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    className={`chip-btn ${fuNote === preset ? "active" : ""}`}
+                    onClick={() => setFuNote(preset)}
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
 
               {client.followUps.length === 0 ? (
                 <p className="empty-inline-note">
@@ -979,13 +876,7 @@ export function ClientDossier({
                               type="button"
                               className="btn-link-muted"
                               disabled={busyFollowUpId === f.id}
-                              onClick={() => {
-                                setDeleteFollowUpError(null);
-                                setDeleteFollowUpTarget({
-                                  id: f.id,
-                                  note: f.note,
-                                });
-                              }}
+                              onClick={() => handleDeleteFollowUp(f.id)}
                             >
                               {busyFollowUpId === f.id ? "Quitando..." : "Quitar"}
                             </button>
@@ -1135,12 +1026,28 @@ export function ClientDossier({
             </div>
           </section>
 
-          {isAdmin && client.invoices.length > 0 && (
+          {isAdmin && (
             <section className="card">
               <div className="card-header">
                 <h2 className="card-title">Comprobantes fiscales emitidos</h2>
-                <span className="badge badge-gold">Borrador</span>
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <span className="badge badge-gold">DEMO</span>
+                  <Link
+                    href={`/facturacion/nueva?clientId=${client.id}`}
+                    className="btn btn-outline btn-sm"
+                  >
+                    + Nueva factura
+                  </Link>
+                </div>
               </div>
+              {client.invoices.length === 0 ? (
+                <div className="card-body">
+                  <p className="empty-inline-note" style={{ margin: 0 }}>
+                    Aún no se han emitido comprobantes fiscales para este cliente.
+                  </p>
+                </div>
+              ) : (
+              <>
               <div className="table-wrap desktop-table-only">
                 <table className="data-table data-table-compact">
                   <thead>
@@ -1175,12 +1082,7 @@ export function ClientDossier({
                         </td>
                         <td className="tabular">{formatDateDO(inv.issueDate)}</td>
                         <td>
-                          <span
-                            className={`badge ${
-                              INVOICE_STATUS_BADGE[inv.status as InvoiceStatus] ??
-                              "badge-info"
-                            }`}
-                          >
+                          <span className="badge badge-gold">
                             {INVOICE_STATUS_LABELS[inv.status as InvoiceStatus] ??
                               inv.status}
                           </span>
@@ -1228,6 +1130,8 @@ export function ClientDossier({
                   ))}
                 </div>
               </div>
+              </>
+              )}
             </section>
           )}
         </div>
@@ -1282,11 +1186,67 @@ export function ClientDossier({
                 </div>
                 <div className="detail-row">
                   <dt>Teléfono</dt>
-                  <dd>{client.phone || "No registrado"}</dd>
+                  <dd>
+                    {client.phone ? (
+                      <div
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: 8,
+                          flexWrap: "wrap",
+                        }}
+                      >
+                        <a
+                          href={`tel:${client.phone.replace(/[^0-9+]/g, "")}`}
+                          className="tabular"
+                          style={{
+                            fontWeight: 600,
+                            color: "var(--ink-navy)",
+                            textDecoration: "underline",
+                            textDecorationColor: "var(--gold-light)",
+                            textUnderlineOffset: "3px",
+                          }}
+                        >
+                          {client.phone}
+                        </a>
+                        {whatsappHref && (
+                          <a
+                            href={whatsappHref}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="badge badge-ok"
+                            style={{ textDecoration: "none" }}
+                            title="Abrir conversación en WhatsApp"
+                          >
+                            WhatsApp ↗
+                          </a>
+                        )}
+                      </div>
+                    ) : (
+                      "No registrado"
+                    )}
+                  </dd>
                 </div>
                 <div className="detail-row">
                   <dt>Correo</dt>
-                  <dd>{client.email || "No registrado"}</dd>
+                  <dd>
+                    {client.email ? (
+                      <a
+                        href={`mailto:${client.email}`}
+                        style={{
+                          color: "var(--ink-navy)",
+                          textDecoration: "underline",
+                          textDecorationColor: "var(--gold-light)",
+                          textUnderlineOffset: "3px",
+                          overflowWrap: "anywhere",
+                        }}
+                      >
+                        {client.email}
+                      </a>
+                    ) : (
+                      "No registrado"
+                    )}
+                  </dd>
                 </div>
                 <div className="detail-row">
                   <dt>Dirección</dt>
@@ -1330,13 +1290,7 @@ export function ClientDossier({
                           type="button"
                           className="btn-link-muted"
                           disabled={busyDocId === doc.id}
-                          onClick={() => {
-                            setDeleteDocError(null);
-                            setDeleteDocTarget({
-                              id: doc.id,
-                              name: doc.name,
-                            });
-                          }}
+                          onClick={() => handleDeleteDocument(doc.id)}
                         >
                           {busyDocId === doc.id ? "Quitando..." : "Quitar"}
                         </button>
@@ -1383,9 +1337,10 @@ export function ClientDossier({
                   </label>
                   <input
                     id="doc-url"
-                    type="url"
+                    type="text"
+                    inputMode="url"
                     className="field-input"
-                    placeholder="https://..."
+                    placeholder="https://... o drive.google.com/..."
                     value={docUrl}
                     onChange={(e) => setDocUrl(e.target.value)}
                   />
@@ -1505,12 +1460,33 @@ export function ClientDossier({
       <ClientFormModal
         open={editOpen}
         mode="edit"
-        initialValues={editInitialValues}
+        initialValues={{
+          id: client.id,
+          name: client.name,
+          contactName: client.contactName ?? "",
+          rncOrCedula: client.rncOrCedula ?? "",
+          clientType:
+            client.clientType === "EMPRESA" ? "EMPRESA" : "PERSONA",
+          phone: client.phone ?? "",
+          email: client.email ?? "",
+          address: client.address ?? "",
+          source: client.source ?? "",
+          stage: (PIPELINE_STAGES.includes(client.stage as PipelineStage)
+            ? client.stage
+            : "SOSPECHOSO") as PipelineStage,
+          estimatedValue: String(client.estimatedValue),
+          requestSummary: client.requestSummary ?? "",
+          notes: client.notes ?? "",
+          assignedToId: client.assignedToId,
+        }}
         vendors={vendors}
         isAdmin={isAdmin}
         currentUserId={currentUserId}
-        onClose={handleEditClose}
-        onSaved={handleClientSaved}
+        onClose={() => setEditOpen(false)}
+        onSaved={() => {
+          setEditOpen(false);
+          void reloadClient();
+        }}
       />
 
       <LossReasonModal
@@ -1527,232 +1503,6 @@ export function ClientDossier({
           if (ok) setLossModalOpen(false);
         }}
       />
-
-      {deleteModalOpen && (
-        <div
-          className="modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="delete-client-modal-title"
-          onClick={(e) => {
-            if (e.target === e.currentTarget && !deletingClient) {
-              setDeleteModalOpen(false);
-              setDeleteModalError(null);
-            }
-          }}
-        >
-          <div className="modal-card">
-            <div className="modal-header">
-              <div>
-                <div className="page-eyebrow">Confirmar eliminación</div>
-                <h2 id="delete-client-modal-title" className="modal-title">
-                  Eliminar cliente
-                </h2>
-              </div>
-              <button
-                type="button"
-                className="btn btn-outline btn-sm"
-                onClick={() => {
-                  setDeleteModalOpen(false);
-                  setDeleteModalError(null);
-                }}
-                disabled={deletingClient}
-              >
-                Cancelar
-              </button>
-            </div>
-
-            <div className="modal-body">
-              <p className="modal-lead">
-                ¿Seguro que deseas eliminar la ficha de{" "}
-                <strong>{client.name}</strong>? Esta acción no se puede deshacer.
-              </p>
-
-              {deleteModalError && (
-                <div className="error-box" style={{ marginBottom: 14 }}>
-                  {deleteModalError}
-                </div>
-              )}
-
-              <div className="modal-actions">
-                <button
-                  type="button"
-                  className="btn btn-outline"
-                  onClick={() => {
-                    setDeleteModalOpen(false);
-                    setDeleteModalError(null);
-                  }}
-                  disabled={deletingClient}
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-danger"
-                  onClick={handleDeleteClient}
-                  disabled={deletingClient}
-                >
-                  {deletingClient ? "Eliminando..." : "Eliminar"}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {deleteFollowUpTarget && (
-        <div
-          className="modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="delete-followup-modal-title"
-          onClick={(e) => {
-            if (
-              e.target === e.currentTarget &&
-              busyFollowUpId !== deleteFollowUpTarget.id
-            ) {
-              setDeleteFollowUpTarget(null);
-              setDeleteFollowUpError(null);
-            }
-          }}
-        >
-          <div className="modal-card">
-            <div className="modal-header">
-              <div>
-                <div className="page-eyebrow">Confirmar eliminación</div>
-                <h2 id="delete-followup-modal-title" className="modal-title">
-                  Quitar seguimiento
-                </h2>
-              </div>
-              <button
-                type="button"
-                className="btn btn-outline btn-sm"
-                onClick={() => {
-                  setDeleteFollowUpTarget(null);
-                  setDeleteFollowUpError(null);
-                }}
-                disabled={busyFollowUpId === deleteFollowUpTarget.id}
-              >
-                Cancelar
-              </button>
-            </div>
-
-            <div className="modal-body">
-              <p className="modal-lead">
-                ¿Seguro que deseas quitar este seguimiento?{" "}
-                <strong>{deleteFollowUpTarget.note}</strong> Esta acción no se
-                puede deshacer.
-              </p>
-
-              {deleteFollowUpError && (
-                <div className="error-box" style={{ marginBottom: 14 }}>
-                  {deleteFollowUpError}
-                </div>
-              )}
-
-              <div className="modal-actions">
-                <button
-                  type="button"
-                  className="btn btn-outline"
-                  onClick={() => {
-                    setDeleteFollowUpTarget(null);
-                    setDeleteFollowUpError(null);
-                  }}
-                  disabled={busyFollowUpId === deleteFollowUpTarget.id}
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-danger"
-                  onClick={handleDeleteFollowUp}
-                  disabled={busyFollowUpId === deleteFollowUpTarget.id}
-                >
-                  {busyFollowUpId === deleteFollowUpTarget.id
-                    ? "Quitando..."
-                    : "Quitar"}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {deleteDocTarget && (
-        <div
-          className="modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="delete-doc-modal-title"
-          onClick={(e) => {
-            if (
-              e.target === e.currentTarget &&
-              busyDocId !== deleteDocTarget.id
-            ) {
-              setDeleteDocTarget(null);
-              setDeleteDocError(null);
-            }
-          }}
-        >
-          <div className="modal-card">
-            <div className="modal-header">
-              <div>
-                <div className="page-eyebrow">Confirmar eliminación</div>
-                <h2 id="delete-doc-modal-title" className="modal-title">
-                  Quitar documento
-                </h2>
-              </div>
-              <button
-                type="button"
-                className="btn btn-outline btn-sm"
-                onClick={() => {
-                  setDeleteDocTarget(null);
-                  setDeleteDocError(null);
-                }}
-                disabled={busyDocId === deleteDocTarget.id}
-              >
-                Cancelar
-              </button>
-            </div>
-
-            <div className="modal-body">
-              <p className="modal-lead">
-                ¿Seguro que deseas quitar el documento{" "}
-                <strong>{deleteDocTarget.name}</strong>? Esta acción no se puede
-                deshacer.
-              </p>
-
-              {deleteDocError && (
-                <div className="error-box" style={{ marginBottom: 14 }}>
-                  {deleteDocError}
-                </div>
-              )}
-
-              <div className="modal-actions">
-                <button
-                  type="button"
-                  className="btn btn-outline"
-                  onClick={() => {
-                    setDeleteDocTarget(null);
-                    setDeleteDocError(null);
-                  }}
-                  disabled={busyDocId === deleteDocTarget.id}
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-danger"
-                  onClick={handleDeleteDocument}
-                  disabled={busyDocId === deleteDocTarget.id}
-                >
-                  {busyDocId === deleteDocTarget.id ? "Quitando..." : "Quitar"}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

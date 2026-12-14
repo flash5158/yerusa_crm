@@ -13,11 +13,11 @@ import {
   type TravelerCategory,
   type TravelerDocType,
   type TravelerRelationship,
+  addDaysDateInput,
   formatCurrency,
   formatDOP,
   formatDateDO,
   round2,
-  todayRdDateString,
 } from "@/lib/constants";
 import { BRAND_LOGO } from "@/lib/brand";
 import {
@@ -34,12 +34,16 @@ import {
   formatTravelersSummary,
   getPrintableItemQuantityAndUnitPrice,
   hasCategoryPricing,
+  isIdentifiedTravelerIndex,
+  splitTravelerFullName,
   suggestCategoryFromAge,
 } from "@/lib/quotes";
+import { validateQuoteTravelersPayload } from "@/lib/quote-validation";
 import { INVOICE_STATUS_LABELS, type InvoiceStatus } from "@/lib/invoices";
 import { QuoteItemsEditor, type EditableQuoteItem } from "./QuoteItemsEditor";
 import {
   QuoteTravelersEditor,
+  serializeEditableTravelers,
   type EditableTraveler,
 } from "./QuoteTravelersEditor";
 
@@ -137,23 +141,37 @@ function toDateInput(iso: string | null): string {
 }
 
 function mapTravelersToEditable(
-  rows: QuoteTravelerRow[]
+  rows: QuoteTravelerRow[],
+  referenceDate: string | null
 ): EditableTraveler[] {
-  return rows.map((t) => ({
-    fullName: t.fullName,
-    docType: (t.docType === "PASAPORTE" ? "PASAPORTE" : "CEDULA") as TravelerDocType,
-    docNumber: t.docNumber ?? "",
-    birthDate: toDateInput(t.birthDate),
-    category: (t.category === "NINO" || t.category === "INFANTE"
-      ? t.category
-      : "ADULTO") as TravelerCategory,
-    relationship: (["TITULAR", "CONYUGE", "HIJO", "PADRE_MADRE", "OTRO"].includes(
-      t.relationship
-    )
-      ? t.relationship
-      : "OTRO") as TravelerRelationship,
-    categoryOverridden: false,
-  }));
+  return rows.map((t, idx) => {
+    const isIdentified = isIdentifiedTravelerIndex(idx);
+    const { firstName, lastName } = splitTravelerFullName(t.fullName);
+    const computedAge = calculateAgeAtDate(t.birthDate, referenceDate);
+
+    return {
+      firstName,
+      lastName,
+      age: computedAge !== null ? String(computedAge) : "",
+      docType: (isIdentified && t.docType === "PASAPORTE"
+        ? "PASAPORTE"
+        : "CEDULA") as TravelerDocType,
+      docNumber: isIdentified ? (t.docNumber ?? "") : "",
+      birthDate: isIdentified ? toDateInput(t.birthDate) : "",
+      category: (t.category === "NINO" || t.category === "INFANTE"
+        ? t.category
+        : "ADULTO") as TravelerCategory,
+      relationship: (isIdentified &&
+      ["TITULAR", "CONYUGE", "HIJO", "PADRE_MADRE", "OTRO"].includes(
+        t.relationship
+      )
+        ? t.relationship
+        : idx === 0
+          ? "TITULAR"
+          : "OTRO") as TravelerRelationship,
+      categoryOverridden: false,
+    };
+  });
 }
 
 export function QuoteDetailView({
@@ -180,7 +198,10 @@ export function QuoteDetailView({
   const [editNotes, setEditNotes] = useState(initialQuote.notes ?? "");
   const [editTerms, setEditTerms] = useState(initialQuote.terms ?? "");
   const [editTravelers, setEditTravelers] = useState<EditableTraveler[]>(() =>
-    mapTravelersToEditable(initialQuote.travelers)
+    mapTravelersToEditable(
+      initialQuote.travelers,
+      initialQuote.travelDate ?? initialQuote.issueDate
+    )
   );
   const [editItems, setEditItems] = useState<EditableQuoteItem[]>(() =>
     initialQuote.items.map((item) => ({
@@ -202,6 +223,7 @@ export function QuoteDetailView({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const errorBoxRef = useRef<HTMLDivElement | null>(null);
 
   // Convert to Invoice modal state
   const [convertOpen, setConvertOpen] = useState(false);
@@ -212,69 +234,51 @@ export function QuoteDetailView({
   const [converting, setConverting] = useState(false);
   const [convertError, setConvertError] = useState<string | null>(null);
   const [deletingQuote, setDeletingQuote] = useState(false);
-  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
-  const [deleteModalError, setDeleteModalError] = useState<string | null>(null);
-  const editErrorRef = useRef<HTMLDivElement | null>(null);
-
-  function openEditing() {
-    setError(null);
-    setSuccessMsg(null);
-    setEditing(true);
-  }
-
-  function closeEditing() {
-    setError(null);
-    setSuccessMsg(null);
-    setEditing(false);
-  }
-
-  function openConvert() {
-    setError(null);
-    setSuccessMsg(null);
-    setConvertError(null);
-    setConvertOpen(true);
-  }
-
-  function closeConvert() {
-    setError(null);
-    setSuccessMsg(null);
-    setConvertError(null);
-    setConvertOpen(false);
-  }
-
-  function openDeleteModal() {
-    setError(null);
-    setSuccessMsg(null);
-    setDeleteModalError(null);
-    setDeleteModalOpen(true);
-  }
-
-  function closeDeleteModal() {
-    setError(null);
-    setSuccessMsg(null);
-    setDeleteModalError(null);
-    setDeleteModalOpen(false);
-  }
 
   useEffect(() => {
-    if (editing && error && editErrorRef.current) {
-      editErrorRef.current.scrollIntoView({ behavior: "smooth", block: "nearest" });
-    }
-  }, [editing, error]);
-
-  useEffect(() => {
-    if (!deleteModalOpen) return;
-    function onKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape" && !deletingQuote) {
-        setDeleteModalOpen(false);
-        setDeleteModalError(null);
-        setError(null);
-        setSuccessMsg(null);
+    if (!convertOpen) return;
+    function onKeyDown(ev: KeyboardEvent) {
+      if (ev.key === "Escape" && !converting) {
+        setConvertOpen(false);
       }
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [deleteModalOpen, deletingQuote]);
+  }, [convertOpen, converting]);
+
+  useEffect(() => {
+    if (error && errorBoxRef.current) {
+      errorBoxRef.current.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  }, [error]);
+
+  function resetEditDraftsFromQuote(q: QuoteDetailData) {
+    setEditValidUntil(toDateInput(q.validUntil));
+    setEditTravelDate(toDateInput(q.travelDate ?? null));
+    setEditCurrency(q.currency === "USD" ? "USD" : "DOP");
+    setEditExchangeRate(q.exchangeRate ? String(q.exchangeRate) : "");
+    setEditNotes(q.notes ?? "");
+    setEditTerms(q.terms ?? "");
+    setEditTravelers(
+      mapTravelersToEditable(q.travelers ?? [], q.travelDate ?? q.issueDate)
+    );
+    setEditItems(
+      q.items.map((item) => ({
+        article: item.article ?? null,
+        description: item.description,
+        serviceDate: toDateInput(item.serviceDate ?? null),
+        serviceSchedule: item.serviceSchedule ?? null,
+        quantity: item.quantity,
+        unitPrice: item.unitPrice,
+        priceAdult: item.priceAdult ?? null,
+        priceChild: item.priceChild ?? null,
+        priceInfant: item.priceInfant ?? null,
+        taxTreatment: (item.taxTreatment === "EXENTO"
+          ? "EXENTO"
+          : "GRAVADO_18") as TaxTreatment,
+      }))
+    );
+  }
 
   const activeInvoice = isAdmin
     ? quote.invoices.find((inv) => inv.status !== "ANULADA")
@@ -384,7 +388,9 @@ export function QuoteDetailView({
     setEditExchangeRate(q.exchangeRate ? String(q.exchangeRate) : "");
     setEditNotes(q.notes ?? "");
     setEditTerms(q.terms ?? "");
-    setEditTravelers(mapTravelersToEditable(q.travelers ?? []));
+    setEditTravelers(
+      mapTravelersToEditable(q.travelers ?? [], q.travelDate ?? q.issueDate)
+    );
     setEditItems(
       q.items.map(
         (item: {
@@ -449,10 +455,16 @@ export function QuoteDetailView({
     const ref = nextDate || toDateInput(quote.issueDate);
     setEditTravelers((prev) =>
       prev.map((t) => {
-        if (!t.birthDate || t.categoryOverridden) return t;
+        if (!t.birthDate) return t;
         const age = calculateAgeAtDate(t.birthDate, ref);
         if (age === null) return t;
-        return { ...t, category: suggestCategoryFromAge(age) };
+        return {
+          ...t,
+          age: String(age),
+          category: t.categoryOverridden
+            ? t.category
+            : suggestCategoryFromAge(age),
+        };
       })
     );
   }
@@ -462,7 +474,6 @@ export function QuoteDetailView({
     setError(null);
     setSuccessMsg(null);
 
-    const todayStr = todayRdDateString(); // N-10: "hoy" en hora RD, no en UTC.
     const issueDateStr = toDateInput(quote.issueDate);
 
     if (editValidUntil && issueDateStr && editValidUntil < issueDateStr) {
@@ -470,18 +481,15 @@ export function QuoteDetailView({
       return;
     }
 
-    for (let i = 0; i < editTravelers.length; i++) {
-      const t = editTravelers[i];
-      if (!t.fullName.trim()) {
-        setError(`El nombre completo del viajero #${i + 1} no puede estar vacío.`);
-        return;
-      }
-      if (t.birthDate && t.birthDate > todayStr) {
-        setError(
-          `La fecha de nacimiento del viajero "${t.fullName.trim()}" no puede ser futura.`
-        );
-        return;
-      }
+    const editRefDate = editTravelDate || issueDateStr;
+    const serializedTravelers = serializeEditableTravelers(editTravelers);
+    const travelersValidation = validateQuoteTravelersPayload(
+      serializedTravelers,
+      { referenceDate: editRefDate }
+    );
+    if (travelersValidation.error) {
+      setError(travelersValidation.error);
+      return;
     }
 
     if (editItems.length === 0) {
@@ -521,15 +529,7 @@ export function QuoteDetailView({
           exchangeRate: editCurrency === "USD" ? editParsedRate : null,
           notes: editNotes.trim() || null,
           terms: editTerms.trim() || null,
-          travelers: editTravelers.map((t, idx) => ({
-            fullName: t.fullName.trim(),
-            docType: t.docType,
-            docNumber: t.docNumber.trim() || null,
-            birthDate: t.birthDate || null,
-            category: t.category,
-            relationship: t.relationship,
-            order: idx + 1,
-          })),
+          travelers: serializedTravelers,
           items: editItems.map((it) => ({
             ...it,
             description: it.description.trim(),
@@ -540,7 +540,13 @@ export function QuoteDetailView({
       if (!res.ok) {
         setError(data.error || "No se pudo guardar la cotización.");
       } else {
-        setError(null);
+        if (editCurrency === "USD" && editParsedRate && typeof window !== "undefined") {
+          try {
+            window.localStorage.setItem("yerusa:lastUsdRate", String(editParsedRate));
+          } catch {
+            // silencioso
+          }
+        }
         setEditing(false);
         setSuccessMsg("Viajeros, partidas y condiciones actualizadas.");
         await refreshQuote();
@@ -556,9 +562,8 @@ export function QuoteDetailView({
     e.preventDefault();
     setConvertError(null);
     setError(null);
-    setSuccessMsg(null);
 
-    const todayStr = todayRdDateString(); // N-10: "hoy" en hora RD, no en UTC.
+    const todayStr = new Date().toISOString().slice(0, 10);
     if (paymentType === "CREDITO" && dueDate && dueDate < todayStr) {
       setConvertError(
         "La fecha de vencimiento de pago no puede ser anterior a la fecha de emisión."
@@ -592,11 +597,9 @@ export function QuoteDetailView({
       }
 
       setConverting(false);
-      setError(null);
-      setConvertError(null);
       setConvertOpen(false);
       setSuccessMsg(
-        `Borrador de factura ${data.invoice.invoiceNumber} (${data.invoice.ncf}) guardado (sin envío a DGII).`
+        `Factura ${data.invoice.invoiceNumber} (${data.invoice.ncf}) generada correctamente en modo DEMO.`
       );
       await refreshQuote();
     } catch {
@@ -606,25 +609,26 @@ export function QuoteDetailView({
   }
 
   async function handleDeleteQuote() {
+    if (
+      !window.confirm(
+        `¿Eliminar la cotización ${quote.quoteNumber}? Esta acción no se puede deshacer.`
+      )
+    ) {
+      return;
+    }
     setDeletingQuote(true);
     setError(null);
-    setSuccessMsg(null);
-    setDeleteModalError(null);
     try {
       const res = await fetch(`/api/quotes/${quote.id}`, { method: "DELETE" });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const msg = data.error || "No se pudo eliminar la cotización.";
-        setDeleteModalError(msg);
-        setError(msg);
+        setError(data.error || "No se pudo eliminar la cotización.");
         return;
       }
       router.push("/cotizaciones");
       router.refresh();
     } catch {
-      const msg = "Error de conexión al eliminar la cotización.";
-      setDeleteModalError(msg);
-      setError(msg);
+      setError("Error de conexión al eliminar la cotización.");
     } finally {
       setDeletingQuote(false);
     }
@@ -682,6 +686,27 @@ export function QuoteDetailView({
           </div>
 
           <div className="toolbar-actions">
+            {!hasInvoice && quote.status === "BORRADOR" && (
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={saving}
+                onClick={() => handleStatusChange("ENVIADA")}
+              >
+                Marcar enviada
+              </button>
+            )}
+            {!hasInvoice && quote.status === "ENVIADA" && (
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={saving}
+                onClick={() => handleStatusChange("ACEPTADA")}
+              >
+                Marcar aceptada
+              </button>
+            )}
+
             <select
               aria-label="Estado de la cotización"
               className="field-input field-input-compact"
@@ -704,33 +729,71 @@ export function QuoteDetailView({
               ))}
             </select>
 
-            {canEditItems && !editing && (
+            {canEditItems && (
               <button
                 type="button"
                 className="btn btn-outline"
-                onClick={openEditing}
+                onClick={() => {
+                  if (!editing) {
+                    resetEditDraftsFromQuote(quote);
+                    setError(null);
+                  }
+                  setEditing((v) => !v);
+                }}
               >
-                Editar cotización
+                {editing ? "Cancelar edición" : "Editar cotización"}
               </button>
             )}
 
             {isAdmin && quote.status === "ACEPTADA" && !hasInvoice && (
-              <>
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={openConvert}
-                >
-                  Convertir a factura (B02 / E32)
-                </button>
-                <a
-                  href={`/facturacion/nueva?quoteId=${quote.id}`}
-                  className="btn btn-outline"
-                >
-                  Facturar con otro NCF (B01 / E31...)
-                </a>
-              </>
+              quote.client.clientType === "EMPRESA" ? (
+                <>
+                  <Link
+                    href={`/facturacion/nueva?quoteId=${quote.id}`}
+                    className="btn btn-primary"
+                  >
+                    Facturar Crédito Fiscal (E31 / B01)
+                  </Link>
+                  <button
+                    type="button"
+                    className="btn btn-outline"
+                    onClick={() => {
+                      setConvertError(null);
+                      setConvertOpen(true);
+                    }}
+                  >
+                    Consumo rápido (B02 / E32)
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => {
+                      setConvertError(null);
+                      setConvertOpen(true);
+                    }}
+                  >
+                    Convertir a factura (B02 / E32)
+                  </button>
+                  <Link
+                    href={`/facturacion/nueva?quoteId=${quote.id}`}
+                    className="btn btn-outline"
+                  >
+                    Otro NCF (B01 / E31...)
+                  </Link>
+                </>
+              )
             )}
+
+            <Link
+              href={`/mensajes?shareQuoteId=${quote.id}`}
+              className="btn btn-outline"
+              title="Compartir esta cotización en el chat interno"
+            >
+              Enviar por chat
+            </Link>
 
             <button
               type="button"
@@ -745,7 +808,7 @@ export function QuoteDetailView({
                 type="button"
                 className="btn btn-outline"
                 disabled={deletingQuote || saving}
-                onClick={openDeleteModal}
+                onClick={handleDeleteQuote}
               >
                 {deletingQuote ? "Eliminando..." : "Eliminar"}
               </button>
@@ -754,7 +817,12 @@ export function QuoteDetailView({
         </div>
 
         {error && (
-          <div className="error-box" style={{ marginBottom: 16 }}>
+          <div
+            ref={errorBoxRef}
+            className="error-box"
+            style={{ marginBottom: 16 }}
+            role="alert"
+          >
             {error}
           </div>
         )}
@@ -770,7 +838,7 @@ export function QuoteDetailView({
         {activeInvoice && (
           <div className="alert-banner" role="status">
             <div>
-              <strong>Convertida a borrador de comprobante fiscal (sin envío a DGII):</strong>{" "}
+              <strong>Convertida a comprobante fiscal (DEMO):</strong>{" "}
               {activeInvoice.invoiceNumber} ·{" "}
               <span className="tabular">{activeInvoice.ncf}</span> (
               {activeInvoice.ncfType}
@@ -800,7 +868,7 @@ export function QuoteDetailView({
               </h2>
               <span className="badge badge-info">Cálculo automático ITBIS 18%</span>
             </div>
-            <form onSubmit={handleSaveEdits} className="card-body">
+            <form onSubmit={handleSaveEdits} noValidate className="card-body">
               <div className="form-grid-3" style={{ marginBottom: 16 }}>
                 <div className="field-group">
                   <label htmlFor="eq-travel" className="field-label">
@@ -827,7 +895,16 @@ export function QuoteDetailView({
                       const nextCurr =
                         e.target.value === "USD" ? "USD" : "DOP";
                       setEditCurrency(nextCurr);
-                      if (nextCurr === "DOP") setEditExchangeRate("");
+                      if (nextCurr === "DOP") {
+                        setEditExchangeRate("");
+                      } else if (!editExchangeRate.trim() && typeof window !== "undefined") {
+                        try {
+                          const saved = window.localStorage.getItem("yerusa:lastUsdRate");
+                          if (saved && Number(saved) > 0) setEditExchangeRate(saved);
+                        } catch {
+                          // silencioso
+                        }
+                      }
                     }}
                   >
                     <option value="DOP">DOP — Pesos dominicanos (RD$)</option>
@@ -956,21 +1033,11 @@ export function QuoteDetailView({
                 </div>
               </div>
 
-              {error && (
-                <div
-                  ref={editErrorRef}
-                  className="error-box"
-                  style={{ marginTop: 14, marginBottom: 14 }}
-                >
-                  {error}
-                </div>
-              )}
-
               <div className="modal-actions">
                 <button
                   type="button"
                   className="btn btn-outline"
-                  onClick={closeEditing}
+                  onClick={() => setEditing(false)}
                   disabled={saving}
                 >
                   Cancelar
@@ -1347,7 +1414,7 @@ export function QuoteDetailView({
                     className="quote-doc-total-line"
                     style={{ fontSize: 12.5, fontWeight: 600 }}
                   >
-                    <span>Equivalente en DOP (facturación)</span>
+                    <span>Equivalente estimado en DOP</span>
                     <span className="tabular">
                       {formatDOP(convertedDopPreview.total)}
                     </span>
@@ -1376,7 +1443,7 @@ export function QuoteDetailView({
                     <th style={{ width: "24%" }}>Documento</th>
                     <th style={{ width: "10%" }}>Edad</th>
                     <th style={{ width: "12%" }}>Categoría</th>
-                    <th style={{ width: "11%" }}>Parentesco</th>
+                    <th style={{ width: "11%" }}>Rol / Parentesco</th>
                     {hasAnyCategoryPricing && (
                       <th className="num" style={{ width: "12%" }}>
                         Tarifa persona
@@ -1397,6 +1464,10 @@ export function QuoteDetailView({
                       TRAVELER_RELATIONSHIP_LABELS[
                         t.relationship as TravelerRelationship
                       ] ?? t.relationship;
+                    const roleLabel = isIdentifiedTravelerIndex(idx)
+                      ? relLabel
+                      : "Acompañante";
+                    const docNumberClean = t.docNumber?.trim() || "";
                     const perPerson = hasAnyCategoryPricing
                       ? categoryRateFor(t.category)
                       : null;
@@ -1406,8 +1477,11 @@ export function QuoteDetailView({
                         <td className="tabular">{idx + 1}</td>
                         <td style={{ fontWeight: 500 }}>{t.fullName}</td>
                         <td className="tabular">
-                          {docLabel}
-                          {t.docNumber ? `: ${t.docNumber}` : " (Pendiente)"}
+                          {docNumberClean ? (
+                            `${docLabel}: ${docNumberClean}`
+                          ) : (
+                            <span style={{ color: "var(--ink-muted)" }}>—</span>
+                          )}
                         </td>
                         <td className="tabular">
                           {age !== null
@@ -1417,7 +1491,7 @@ export function QuoteDetailView({
                         <td>
                           <span className="badge badge-info">{catLabel}</span>
                         </td>
-                        <td>{relLabel}</td>
+                        <td>{roleLabel}</td>
                         {hasAnyCategoryPricing && (
                           <td className="num tabular" style={{ fontWeight: 600 }}>
                             {perPerson !== null
@@ -1446,6 +1520,10 @@ export function QuoteDetailView({
                     TRAVELER_RELATIONSHIP_LABELS[
                       t.relationship as TravelerRelationship
                     ] ?? t.relationship;
+                  const roleLabel = isIdentifiedTravelerIndex(idx)
+                    ? relLabel
+                    : "Acompañante";
+                  const docNumberClean = t.docNumber?.trim() || "";
                   const perPerson = hasAnyCategoryPricing
                     ? categoryRateFor(t.category)
                     : null;
@@ -1459,17 +1537,21 @@ export function QuoteDetailView({
                         <span className="badge badge-info">{catLabel}</span>
                       </div>
                       <div className="mobile-card-grid">
-                        <div className="mobile-card-kv">
-                          <div className="mobile-card-k">Documento</div>
-                          <div className="mobile-card-v tabular">
-                            {docLabel}
-                            {t.docNumber ? `: ${t.docNumber}` : " (Pend.)"}
+                        {docNumberClean && (
+                          <div className="mobile-card-kv">
+                            <div className="mobile-card-k">Documento</div>
+                            <div className="mobile-card-v tabular">
+                              {docLabel}: {docNumberClean}
+                            </div>
                           </div>
-                        </div>
+                        )}
                         <div className="mobile-card-kv">
-                          <div className="mobile-card-k">Edad / Parentesco</div>
+                          <div className="mobile-card-k">Edad / Rol</div>
                           <div className="mobile-card-v tabular">
-                            {age !== null ? `${age} años` : "—"} · {relLabel}
+                            {age !== null
+                              ? `${age} ${age === 1 ? "año" : "años"}`
+                              : "—"}{" "}
+                            · {roleLabel}
                           </div>
                         </div>
                         {hasAnyCategoryPricing && perPerson !== null && (
@@ -1519,11 +1601,16 @@ export function QuoteDetailView({
           role="dialog"
           aria-modal="true"
           aria-labelledby="convert-modal-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !converting) {
+              setConvertOpen(false);
+            }
+          }}
         >
           <div className="modal-card">
             <div className="modal-header">
               <div>
-                <div className="page-eyebrow">Facturación DGII (borrador)</div>
+                <div className="page-eyebrow">Facturación DGII (DEMO)</div>
                 <h2 id="convert-modal-title" className="modal-title">
                   Convertir cotización a factura
                 </h2>
@@ -1531,7 +1618,7 @@ export function QuoteDetailView({
               <button
                 type="button"
                 className="btn btn-outline btn-sm"
-                onClick={closeConvert}
+                onClick={() => setConvertOpen(false)}
                 disabled={converting}
               >
                 Cancelar
@@ -1540,7 +1627,7 @@ export function QuoteDetailView({
 
             <form onSubmit={handleConvertToInvoice} className="modal-body">
               <p className="modal-lead">
-                Se guardará un borrador de comprobante en pesos dominicanos (DOP), sin envío a la DGII, a
+                Se emitirá un comprobante en modo DEMO en pesos dominicanos (DOP) a
                 nombre de <strong>{quote.client.name}</strong> por un total de{" "}
                 <strong className="tabular">
                   {formatDOP(effectiveDopTotal)}
@@ -1601,10 +1688,10 @@ export function QuoteDetailView({
                     />
                     <div>
                       <div className="radio-card-title">
-                        E32 · Factura de Consumo Electrónica (e-CF — borrador)
+                        E32 · Factura de Consumo Electrónica (e-CF DEMO)
                       </div>
                       <div className="radio-card-sub">
-                        e-NCF de 13 caracteres con XML v1.0 de borrador.
+                        e-NCF de 13 caracteres con XML v1.0 simulado (Borrador e-CF).
                         {effectiveDopTotal < 250000
                           ? " Aplica ruta RFCE (< DOP 250,000)."
                           : " Monto >= DOP 250,000."}
@@ -1623,11 +1710,14 @@ export function QuoteDetailView({
                     id="conv-pay"
                     className="field-input"
                     value={paymentType}
-                    onChange={(e) =>
-                      setPaymentType(
-                        e.target.value === "CREDITO" ? "CREDITO" : "CONTADO"
-                      )
-                    }
+                    onChange={(e) => {
+                      const nextPay =
+                        e.target.value === "CREDITO" ? "CREDITO" : "CONTADO";
+                      setPaymentType(nextPay);
+                      if (nextPay === "CREDITO" && !dueDate) {
+                        setDueDate(addDaysDateInput(30));
+                      }
+                    }}
                   >
                     <option value="CONTADO">Contado</option>
                     <option value="CREDITO">Crédito</option>
@@ -1646,8 +1736,43 @@ export function QuoteDetailView({
                       value={dueDate}
                       onChange={(e) => setDueDate(e.target.value)}
                     />
+                    <div className="chip-row" style={{ marginTop: 6 }}>
+                      {[15, 30].map((days) => {
+                        const target = addDaysDateInput(days);
+                        return (
+                          <button
+                            key={days}
+                            type="button"
+                            className={`chip-btn ${dueDate === target ? "active" : ""}`}
+                            onClick={() => setDueDate(target)}
+                          >
+                            +{days} días
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 )}
+              </div>
+
+              <div
+                style={{
+                  marginTop: 12,
+                  fontSize: 12.5,
+                  color: "var(--ink-muted)",
+                }}
+              >
+                ¿Necesitas Crédito Fiscal (B01 / E31) u otro comprobante?{" "}
+                <Link
+                  href={`/facturacion/nueva?quoteId=${quote.id}`}
+                  style={{
+                    color: "var(--ink-navy)",
+                    fontWeight: 600,
+                    textDecoration: "underline",
+                  }}
+                >
+                  Emitir desde Facturación con otro NCF →
+                </Link>
               </div>
 
               <div className="field-group" style={{ marginTop: 14 }}>
@@ -1668,7 +1793,7 @@ export function QuoteDetailView({
                 <button
                   type="button"
                   className="btn btn-outline"
-                  onClick={closeConvert}
+                  onClick={() => setConvertOpen(false)}
                   disabled={converting}
                 >
                   Volver
@@ -1678,76 +1803,10 @@ export function QuoteDetailView({
                   className="btn btn-primary"
                   disabled={converting}
                 >
-                  {converting ? "Generando factura..." : `Guardar borrador ${ncfType} (sin envío a DGII)`}
+                  {converting ? "Generando factura..." : `Emitir ${ncfType} (DEMO)`}
                 </button>
               </div>
             </form>
-          </div>
-        </div>
-      )}
-
-      {deleteModalOpen && (
-        <div
-          className="modal-backdrop no-print"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="delete-quote-modal-title"
-          onClick={(e) => {
-            if (e.target === e.currentTarget && !deletingQuote) {
-              closeDeleteModal();
-            }
-          }}
-        >
-          <div className="modal-card">
-            <div className="modal-header">
-              <div>
-                <div className="page-eyebrow">Confirmar eliminación</div>
-                <h2 id="delete-quote-modal-title" className="modal-title">
-                  Eliminar cotización
-                </h2>
-              </div>
-              <button
-                type="button"
-                className="btn btn-outline btn-sm"
-                onClick={closeDeleteModal}
-                disabled={deletingQuote}
-              >
-                Cancelar
-              </button>
-            </div>
-
-            <div className="modal-body">
-              <p className="modal-lead">
-                ¿Seguro que deseas eliminar la cotización{" "}
-                <strong className="tabular">{quote.quoteNumber}</strong>? Esta
-                acción no se puede deshacer.
-              </p>
-
-              {deleteModalError && (
-                <div className="error-box" style={{ marginBottom: 14 }}>
-                  {deleteModalError}
-                </div>
-              )}
-
-              <div className="modal-actions">
-                <button
-                  type="button"
-                  className="btn btn-outline"
-                  onClick={closeDeleteModal}
-                  disabled={deletingQuote}
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-danger"
-                  onClick={handleDeleteQuote}
-                  disabled={deletingQuote}
-                >
-                  {deletingQuote ? "Eliminando..." : "Eliminar"}
-                </button>
-              </div>
-            </div>
           </div>
         </div>
       )}

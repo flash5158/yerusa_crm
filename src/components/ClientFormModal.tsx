@@ -1,14 +1,12 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   PIPELINE_STAGES,
   STAGE_LABELS,
   type PipelineStage,
   validateRncOrCedula,
 } from "@/lib/constants";
-import { redirectToLoginIfUnauthorized } from "@/lib/client-api";
 
 export interface ClientFormValues {
   id?: string;
@@ -63,7 +61,6 @@ export function ClientFormModal({
   onClose,
   onSaved,
 }: ClientFormModalProps) {
-  const router = useRouter();
   const [form, setForm] = useState<ClientFormValues>({
     name: "",
     contactName: "",
@@ -83,22 +80,26 @@ export function ClientFormModal({
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  // Clave del formulario cargado (crear, o el id del cliente en edición).
-  // El padre pasa un objeto initialValues nuevo en cada render; sin esta
-  // guarda, el efecto de abajo resetearía el formulario y borraría los
-  // cambios no guardados ante cualquier re-render del padre.
-  const loadedForRef = useRef<string | null>(null);
+  const [showOptional, setShowOptional] = useState(mode === "edit");
 
   useEffect(() => {
-    if (!open) {
-      loadedForRef.current = null;
-      return;
-    }
-    const key = mode === "edit" ? (initialValues?.id ?? "edit") : "create";
-    if (loadedForRef.current === key) return;
-    loadedForRef.current = key;
+    if (!open) return;
     setError(null);
+    const estNum =
+      initialValues?.estimatedValue !== undefined
+        ? Number(initialValues.estimatedValue)
+        : 0;
+    const hasOptionalInit =
+      mode === "edit" ||
+      Boolean(
+        initialValues?.email ||
+          initialValues?.rncOrCedula ||
+          initialValues?.address ||
+          initialValues?.notes ||
+          (initialValues?.stage && initialValues.stage !== "SOSPECHOSO") ||
+          (Number.isFinite(estNum) && estNum > 0)
+      );
+    setShowOptional(hasOptionalInit);
     setForm({
       id: initialValues?.id,
       name: initialValues?.name ?? "",
@@ -117,14 +118,23 @@ export function ClientFormModal({
           : "SOSPECHOSO",
       lossReason: initialValues?.lossReason ?? "",
       estimatedValue:
-        initialValues?.estimatedValue !== undefined
-          ? String(initialValues.estimatedValue)
-          : "0",
+        Number.isFinite(estNum) && estNum > 0 ? String(estNum) : "",
       requestSummary: initialValues?.requestSummary ?? "",
       notes: initialValues?.notes ?? "",
       assignedToId: initialValues?.assignedToId || currentUserId,
     });
-  }, [open, initialValues, currentUserId, mode]);
+  }, [open, mode, initialValues, currentUserId]);
+
+  useEffect(() => {
+    if (!open) return;
+    function onKeyDown(ev: KeyboardEvent) {
+      if (ev.key === "Escape" && !saving) {
+        onClose();
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, saving, onClose]);
 
   const rncValidation = useMemo(() => {
     if (!form.rncOrCedula.trim()) return null;
@@ -147,6 +157,7 @@ export function ClientFormModal({
       form.stage === "PERDIDO" &&
       form.lossReason.trim().length < 3
     ) {
+      setShowOptional(true);
       setError("Indica el motivo de descarte para guardar en etapa Descartado.");
       return;
     }
@@ -190,11 +201,7 @@ export function ClientFormModal({
         body: JSON.stringify(payload),
       });
 
-      if (redirectToLoginIfUnauthorized(res, router)) {
-        setSaving(false);
-        return;
-      }
-      const data = await res.json().catch(() => ({}));
+      const data = await res.json();
       if (!res.ok) {
         setError(data.error || "No se pudo guardar la ficha del cliente.");
         setSaving(false);
@@ -209,12 +216,24 @@ export function ClientFormModal({
     }
   }
 
+  const optionalFilledCount = [
+    form.email.trim(),
+    form.rncOrCedula.trim(),
+    form.address.trim(),
+    form.notes.trim(),
+    Number(form.estimatedValue || 0) > 0 ? "1" : "",
+    form.clientType === "PERSONA" && form.contactName.trim() ? "1" : "",
+  ].filter(Boolean).length;
+
   return (
     <div
       className="modal-backdrop"
       role="dialog"
       aria-modal="true"
       aria-labelledby="client-modal-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !saving) onClose();
+      }}
     >
       <div className="modal-card modal-card-wide">
         <div className="modal-header">
@@ -248,16 +267,38 @@ export function ClientFormModal({
           <div className="form-grid-2">
             <div className="field-group">
               <label htmlFor="cf-name" className="field-label">
-                Nombre completo o razón social *
+                {form.clientType === "EMPRESA"
+                  ? "Razón social o empresa *"
+                  : "Nombre completo *"}
               </label>
               <input
                 id="cf-name"
                 type="text"
                 required
+                autoFocus
                 className="field-input"
-                placeholder="Ej.: Familia Guzmán Ortiz / Caribe Tours SRL"
+                placeholder={
+                  form.clientType === "EMPRESA"
+                    ? "Ej.: Caribe Tours SRL"
+                    : "Ej.: Familia Guzmán Ortiz"
+                }
                 value={form.name}
                 onChange={(e) => setForm({ ...form, name: e.target.value })}
+              />
+            </div>
+
+            <div className="field-group">
+              <label htmlFor="cf-phone" className="field-label">
+                Teléfono / WhatsApp
+              </label>
+              <input
+                id="cf-phone"
+                type="tel"
+                inputMode="tel"
+                className="field-input"
+                placeholder="(809) 450-1200"
+                value={form.phone}
+                onChange={(e) => setForm({ ...form, phone: e.target.value })}
               />
             </div>
 
@@ -283,81 +324,6 @@ export function ClientFormModal({
             </div>
 
             <div className="field-group">
-              <label htmlFor="cf-contact" className="field-label">
-                Persona de contacto
-              </label>
-              <input
-                id="cf-contact"
-                type="text"
-                className="field-input"
-                placeholder="Ej.: Lic. Laura Peña"
-                value={form.contactName}
-                onChange={(e) =>
-                  setForm({ ...form, contactName: e.target.value })
-                }
-              />
-            </div>
-
-            <div className="field-group">
-              <label htmlFor="cf-rnc" className="field-label">
-                RNC (9 dígitos) o Cédula (11 dígitos)
-              </label>
-              <input
-                id="cf-rnc"
-                type="text"
-                className="field-input"
-                placeholder="Ej.: 131000002 o 00100000018"
-                value={form.rncOrCedula}
-                onChange={(e) =>
-                  setForm({ ...form, rncOrCedula: e.target.value })
-                }
-              />
-              {rncValidation && (
-                <div
-                  className={`rnc-hint ${
-                    rncValidation.validFormat && rncValidation.validChecksum
-                      ? "rnc-ok"
-                      : "rnc-warn"
-                  }`}
-                >
-                  {rncValidation.validFormat && rncValidation.validChecksum
-                    ? rncValidation.kind === "RNC_9"
-                      ? "Formato y dígito verificador de RNC válidos (verificación local)."
-                      : "Formato y dígito verificador de cédula válidos (verificación local)."
-                    : `Advertencia: ${rncValidation.warning} (No impide guardar).`}
-                </div>
-              )}
-            </div>
-
-            <div className="field-group">
-              <label htmlFor="cf-phone" className="field-label">
-                Teléfono / WhatsApp
-              </label>
-              <input
-                id="cf-phone"
-                type="text"
-                className="field-input"
-                placeholder="(809) 450-1200"
-                value={form.phone}
-                onChange={(e) => setForm({ ...form, phone: e.target.value })}
-              />
-            </div>
-
-            <div className="field-group">
-              <label htmlFor="cf-email" className="field-label">
-                Correo electrónico
-              </label>
-              <input
-                id="cf-email"
-                type="email"
-                className="field-input"
-                placeholder="nombre@correo.com"
-                value={form.email}
-                onChange={(e) => setForm({ ...form, email: e.target.value })}
-              />
-            </div>
-
-            <div className="field-group">
               <label htmlFor="cf-source" className="field-label">
                 Canal de origen
               </label>
@@ -365,6 +331,7 @@ export function ClientFormModal({
                 id="cf-source"
                 list="client-source-options"
                 className="field-input"
+                placeholder="WhatsApp, Referido, Instagram..."
                 value={form.source}
                 onChange={(e) => setForm({ ...form, source: e.target.value })}
               />
@@ -375,45 +342,21 @@ export function ClientFormModal({
               </datalist>
             </div>
 
-            <div className="field-group">
-              <label htmlFor="cf-value" className="field-label">
-                Valor estimado del viaje (DOP)
-              </label>
-              <input
-                id="cf-value"
-                type="number"
-                min="0"
-                step="0.01"
-                className="field-input tabular"
-                value={form.estimatedValue}
-                onChange={(e) =>
-                  setForm({ ...form, estimatedValue: e.target.value })
-                }
-              />
-            </div>
-
-            {mode === "create" && (
+            {form.clientType === "EMPRESA" && (
               <div className="field-group">
-                <label htmlFor="cf-stage" className="field-label">
-                  Etapa inicial del túnel
+                <label htmlFor="cf-contact" className="field-label">
+                  Persona de contacto en la empresa
                 </label>
-                <select
-                  id="cf-stage"
+                <input
+                  id="cf-contact"
+                  type="text"
                   className="field-input"
-                  value={form.stage}
+                  placeholder="Ej.: Lic. Laura Peña"
+                  value={form.contactName}
                   onChange={(e) =>
-                    setForm({
-                      ...form,
-                      stage: e.target.value as PipelineStage,
-                    })
+                    setForm({ ...form, contactName: e.target.value })
                   }
-                >
-                  {PIPELINE_STAGES.map((st) => (
-                    <option key={st} value={st}>
-                      {STAGE_LABELS[st]}
-                    </option>
-                  ))}
-                </select>
+                />
               </div>
             )}
 
@@ -440,36 +383,17 @@ export function ClientFormModal({
             )}
           </div>
 
-          {mode === "create" && form.stage === "PERDIDO" && (
-            <div className="field-group" style={{ marginTop: 14 }}>
-              <label htmlFor="cf-loss" className="field-label">
-                Motivo de descarte (obligatorio)
-              </label>
-              <input
-                id="cf-loss"
-                type="text"
-                className="field-input"
-                placeholder="Explica brevemente por qué no avanzó esta oportunidad"
-                value={form.lossReason}
-                onChange={(e) =>
-                  setForm({ ...form, lossReason: e.target.value })
-                }
-              />
-            </div>
-          )}
-
-          <div className="field-group" style={{ marginTop: 14 }}>
-            <label htmlFor="cf-address" className="field-label">
-              Dirección
-            </label>
-            <input
-              id="cf-address"
-              type="text"
-              className="field-input"
-              placeholder="Sector, calle, ciudad (ej. Piantini, Santo Domingo)"
-              value={form.address}
-              onChange={(e) => setForm({ ...form, address: e.target.value })}
-            />
+          <div className="chip-row" style={{ marginTop: 10 }} aria-label="Canales rápidos">
+            {SOURCE_OPTIONS.map((opt) => (
+              <button
+                key={opt}
+                type="button"
+                className={`chip-btn ${form.source === opt ? "active" : ""}`}
+                onClick={() => setForm({ ...form, source: opt })}
+              >
+                {opt}
+              </button>
+            ))}
           </div>
 
           <div className="field-group" style={{ marginTop: 14 }}>
@@ -480,7 +404,7 @@ export function ClientFormModal({
               id="cf-request"
               rows={2}
               className="field-input"
-              placeholder="Destino, fechas tentativas, cantidad de pasajeros, categoría de hotel o requerimientos corporativos..."
+              placeholder="Destino, fechas tentativas, cantidad de pasajeros, hotel..."
               value={form.requestSummary}
               onChange={(e) =>
                 setForm({ ...form, requestSummary: e.target.value })
@@ -488,19 +412,182 @@ export function ClientFormModal({
             />
           </div>
 
-          <div className="field-group" style={{ marginTop: 14 }}>
-            <label htmlFor="cf-notes" className="field-label">
-              Notas internas del asesor
-            </label>
-            <textarea
-              id="cf-notes"
-              rows={2}
-              className="field-input"
-              placeholder="Preferencias de viaje, método de pago o detalles fiscales (ej. requiere E31)."
-              value={form.notes}
-              onChange={(e) => setForm({ ...form, notes: e.target.value })}
-            />
-          </div>
+          <button
+            type="button"
+            className="optional-section-toggle"
+            aria-expanded={showOptional}
+            onClick={() => setShowOptional((v) => !v)}
+          >
+            <span>
+              {showOptional ? "▾" : "▸"} Más datos opcionales (correo, RNC/cédula,
+              valor estimado, dirección, notas)
+            </span>
+            {optionalFilledCount > 0 && (
+              <span className="badge badge-info tabular">
+                {optionalFilledCount}{" "}
+                {optionalFilledCount === 1 ? "dato" : "datos"}
+              </span>
+            )}
+          </button>
+
+          {showOptional && (
+            <div style={{ marginTop: 14 }}>
+              <div className="form-grid-2">
+                <div className="field-group">
+                  <label htmlFor="cf-email" className="field-label">
+                    Correo electrónico
+                  </label>
+                  <input
+                    id="cf-email"
+                    type="email"
+                    className="field-input"
+                    placeholder="nombre@correo.com"
+                    value={form.email}
+                    onChange={(e) => setForm({ ...form, email: e.target.value })}
+                  />
+                </div>
+
+                <div className="field-group">
+                  <label htmlFor="cf-rnc" className="field-label">
+                    RNC (9 dígitos) o Cédula (11 dígitos)
+                  </label>
+                  <input
+                    id="cf-rnc"
+                    type="text"
+                    className="field-input tabular"
+                    placeholder="Ej.: 131000002 o 00100000018"
+                    value={form.rncOrCedula}
+                    onChange={(e) =>
+                      setForm({ ...form, rncOrCedula: e.target.value })
+                    }
+                  />
+                  {rncValidation && (
+                    <div
+                      className={`rnc-hint ${
+                        rncValidation.validFormat && rncValidation.validChecksum
+                          ? "rnc-ok"
+                          : "rnc-warn"
+                      }`}
+                    >
+                      {rncValidation.validFormat && rncValidation.validChecksum
+                        ? rncValidation.kind === "RNC_9"
+                          ? "Formato y dígito verificador de RNC válidos (verificación local)."
+                          : "Formato y dígito verificador de cédula válidos (verificación local)."
+                        : `Advertencia: ${rncValidation.warning} (No impide guardar).`}
+                    </div>
+                  )}
+                </div>
+
+                <div className="field-group">
+                  <label htmlFor="cf-value" className="field-label">
+                    Valor estimado del viaje (DOP)
+                  </label>
+                  <input
+                    id="cf-value"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    className="field-input tabular"
+                    placeholder="0.00"
+                    value={form.estimatedValue}
+                    onFocus={(e) => e.currentTarget.select()}
+                    onChange={(e) =>
+                      setForm({ ...form, estimatedValue: e.target.value })
+                    }
+                  />
+                </div>
+
+                {mode === "create" && (
+                  <div className="field-group">
+                    <label htmlFor="cf-stage" className="field-label">
+                      Etapa inicial del túnel
+                    </label>
+                    <select
+                      id="cf-stage"
+                      className="field-input"
+                      value={form.stage}
+                      onChange={(e) =>
+                        setForm({
+                          ...form,
+                          stage: e.target.value as PipelineStage,
+                        })
+                      }
+                    >
+                      {PIPELINE_STAGES.map((st) => (
+                        <option key={st} value={st}>
+                          {STAGE_LABELS[st]}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                {form.clientType === "PERSONA" && (
+                  <div className="field-group">
+                    <label htmlFor="cf-contact" className="field-label">
+                      Contacto alternativo (opcional)
+                    </label>
+                    <input
+                      id="cf-contact"
+                      type="text"
+                      className="field-input"
+                      placeholder="Ej.: Esposo/a o asistente"
+                      value={form.contactName}
+                      onChange={(e) =>
+                        setForm({ ...form, contactName: e.target.value })
+                      }
+                    />
+                  </div>
+                )}
+              </div>
+
+              {mode === "create" && form.stage === "PERDIDO" && (
+                <div className="field-group" style={{ marginTop: 14 }}>
+                  <label htmlFor="cf-loss" className="field-label">
+                    Motivo de descarte (obligatorio)
+                  </label>
+                  <input
+                    id="cf-loss"
+                    type="text"
+                    className="field-input"
+                    placeholder="Explica brevemente por qué no avanzó esta oportunidad"
+                    value={form.lossReason}
+                    onChange={(e) =>
+                      setForm({ ...form, lossReason: e.target.value })
+                    }
+                  />
+                </div>
+              )}
+
+              <div className="field-group" style={{ marginTop: 14 }}>
+                <label htmlFor="cf-address" className="field-label">
+                  Dirección
+                </label>
+                <input
+                  id="cf-address"
+                  type="text"
+                  className="field-input"
+                  placeholder="Sector, calle, ciudad (ej. Piantini, Santo Domingo)"
+                  value={form.address}
+                  onChange={(e) => setForm({ ...form, address: e.target.value })}
+                />
+              </div>
+
+              <div className="field-group" style={{ marginTop: 14 }}>
+                <label htmlFor="cf-notes" className="field-label">
+                  Notas internas del asesor
+                </label>
+                <textarea
+                  id="cf-notes"
+                  rows={2}
+                  className="field-input"
+                  placeholder="Preferencias de viaje, método de pago o detalles fiscales (ej. requiere E31)."
+                  value={form.notes}
+                  onChange={(e) => setForm({ ...form, notes: e.target.value })}
+                />
+              </div>
+            </div>
+          )}
 
           <div className="modal-actions">
             <button

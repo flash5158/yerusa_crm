@@ -2,8 +2,12 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { formatDateDO, formatDateTimeDO, getUserInitials } from "@/lib/constants";
-import { redirectToLoginIfUnauthorized } from "@/lib/client-api";
+import {
+  formatDateDO,
+  formatDateTimeDO,
+  getUserInitials,
+  normalizeSearchText,
+} from "@/lib/constants";
 
 export interface UserManagementRow {
   id: string;
@@ -63,34 +67,37 @@ export function UsersManager({
   const [reassignSaving, setReassignSaving] = useState(false);
   const [reassignError, setReassignError] = useState<string | null>(null);
 
-  // Deactivate / reactivate
-  const [toggleTarget, setToggleTarget] = useState<UserManagementRow | null>(
-    null
-  );
-  const [toggleError, setToggleError] = useState<string | null>(null);
-  const [busyUserId, setBusyUserId] = useState<string | null>(null);
+  const activeUsers = useMemo(() => users.filter((u) => u.active), [users]);
+  const hasActiveFilters = Boolean(search.trim() || statusFilter !== "ALL");
 
   useEffect(() => {
-    if (!toggleTarget) return;
-    function onKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape" && !busyUserId) {
-        setToggleTarget(null);
-        setToggleError(null);
-      }
+    if (!formOpen && !resetTarget && !reassignSource) return;
+    function onKeyDown(ev: KeyboardEvent) {
+      if (ev.key !== "Escape") return;
+      if (formOpen && !formSaving) setFormOpen(false);
+      else if (resetTarget && !resetSaving) setResetTarget(null);
+      else if (reassignSource && !reassignSaving) setReassignSource(null);
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [toggleTarget, busyUserId]);
-
-  const activeUsers = useMemo(() => users.filter((u) => u.active), [users]);
+  }, [
+    formOpen,
+    formSaving,
+    resetTarget,
+    resetSaving,
+    reassignSource,
+    reassignSaving,
+  ]);
 
   const filteredUsers = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = normalizeSearchText(search);
     return users.filter((u) => {
       if (statusFilter === "ACTIVE" && !u.active) return false;
       if (statusFilter === "INACTIVE" && u.active) return false;
       if (!q) return true;
-      return `${u.name} ${u.email} ${u.role}`.toLowerCase().includes(q);
+      return normalizeSearchText(
+        `${u.name} ${u.email} ${u.role} ${u.sellerCode ?? ""}`
+      ).includes(q);
     });
   }, [users, search, statusFilter]);
 
@@ -99,14 +106,11 @@ export function UsersManager({
     [users]
   );
 
-  async function reloadUsers(): Promise<boolean> {
+  async function reloadUsers() {
     const res = await fetch("/api/users");
-    if (!res.ok) {
-      redirectToLoginIfUnauthorized(res, router);
-      return false;
-    }
-    const data = await res.json().catch(() => null);
-    if (!data || !Array.isArray(data.users)) return false;
+    if (!res.ok) return;
+    const data = await res.json();
+    if (!Array.isArray(data.users)) return;
     setUsers(
       data.users.map(
         (u: {
@@ -133,7 +137,6 @@ export function UsersManager({
       )
     );
     router.refresh();
-    return true;
   }
 
   function openCreateModal() {
@@ -175,11 +178,7 @@ export function UsersManager({
             sellerCode: formSellerCode.trim().toUpperCase() || null,
           }),
         });
-        if (redirectToLoginIfUnauthorized(res, router)) {
-          setFormSaving(false);
-          return;
-        }
-        const data = await res.json().catch(() => ({}));
+        const data = await res.json();
         if (!res.ok) {
           setFormError(data.error || "No se pudo actualizar el usuario.");
           setFormSaving(false);
@@ -198,11 +197,7 @@ export function UsersManager({
             sellerCode: formSellerCode.trim().toUpperCase() || null,
           }),
         });
-        if (redirectToLoginIfUnauthorized(res, router)) {
-          setFormSaving(false);
-          return;
-        }
-        const data = await res.json().catch(() => ({}));
+        const data = await res.json();
         if (!res.ok) {
           setFormError(data.error || "No se pudo crear el usuario.");
           setFormSaving(false);
@@ -213,14 +208,8 @@ export function UsersManager({
         );
       }
 
-      const reloaded = await reloadUsers();
-      if (reloaded) {
-        setFormOpen(false);
-      } else {
-        setFormError(
-          "La cuenta se guardó, pero no se pudo actualizar la lista. Recarga la página."
-        );
-      }
+      setFormOpen(false);
+      await reloadUsers();
     } catch {
       setFormError("Error de conexión al guardar la cuenta.");
     } finally {
@@ -229,32 +218,25 @@ export function UsersManager({
   }
 
   async function handleToggleActive(u: UserManagementRow) {
-    if (busyUserId) return;
-    if (u.active) {
-      setToggleError(null);
-      setToggleTarget(u);
-      return;
-    }
-    await runToggleActive(u);
-  }
-
-  async function runToggleActive(u: UserManagementRow) {
-    const nextActive = !u.active;
-    setBusyUserId(u.id);
     setPageError(null);
     setBannerMsg(null);
+    const nextActive = !u.active;
+    if (!nextActive) {
+      const ok = window.confirm(
+        `¿Desactivar a ${u.name}? Mientras esté desactivado no podrá iniciar sesión, pero sus clientes e historial permanecerán intactos.`
+      );
+      if (!ok) return;
+    }
+
     try {
       const res = await fetch(`/api/users/${u.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ active: nextActive }),
       });
-      if (redirectToLoginIfUnauthorized(res, router)) return;
-      const data = await res.json().catch(() => ({}));
+      const data = await res.json();
       if (!res.ok) {
-        const msg = data.error || "No se pudo cambiar el estado del usuario.";
-        setToggleError(msg);
-        setPageError(msg);
+        setPageError(data.error || "No se pudo cambiar el estado del usuario.");
         return;
       }
       setBannerMsg(
@@ -262,21 +244,10 @@ export function UsersManager({
           ? `Cuenta de ${u.name} reactivada.`
           : `Cuenta de ${u.name} desactivada. Ya no podrá iniciar sesión.`
       );
-      setToggleTarget(null);
-      setToggleError(null);
       await reloadUsers();
     } catch {
-      const msg = "Error de conexión al actualizar el estado.";
-      setToggleError(msg);
-      setPageError(msg);
-    } finally {
-      setBusyUserId(null);
+      setPageError("Error de conexión al actualizar el estado.");
     }
-  }
-
-  async function confirmDeactivate() {
-    if (!toggleTarget || busyUserId) return;
-    await runToggleActive(toggleTarget);
   }
 
   function openResetModal(u: UserManagementRow) {
@@ -306,25 +277,15 @@ export function UsersManager({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ newPassword }),
       });
-      if (redirectToLoginIfUnauthorized(res, router)) {
-        setResetSaving(false);
-        return;
-      }
-      const data = await res.json().catch(() => ({}));
+      const data = await res.json();
       if (!res.ok) {
         setResetError(data.error || "No se pudo restablecer la contraseña.");
         setResetSaving(false);
         return;
       }
       setBannerMsg(`Contraseña de ${resetTarget.name} restablecida correctamente.`);
-      const reloaded = await reloadUsers();
-      if (reloaded) {
-        setResetTarget(null);
-      } else {
-        setResetError(
-          "La contraseña se restableció, pero no se pudo actualizar la lista. Recarga la página."
-        );
-      }
+      setResetTarget(null);
+      await reloadUsers();
     } catch {
       setResetError("Error de conexión al restablecer la contraseña.");
     } finally {
@@ -362,11 +323,7 @@ export function UsersManager({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ targetUserId: reassignTargetId }),
       });
-      if (redirectToLoginIfUnauthorized(res, router)) {
-        setReassignSaving(false);
-        return;
-      }
-      const data = await res.json().catch(() => ({}));
+      const data = await res.json();
       if (!res.ok) {
         setReassignError(data.error || "No se pudo reasignar la cartera.");
         setReassignSaving(false);
@@ -377,14 +334,8 @@ export function UsersManager({
           data.reassignedCount === 1 ? "cliente" : "clientes"
         } de ${data.fromUser} a ${data.toUser}.`
       );
-      const reloaded = await reloadUsers();
-      if (reloaded) {
-        setReassignSource(null);
-      } else {
-        setReassignError(
-          "La cartera se reasignó, pero no se pudo actualizar la lista. Recarga la página."
-        );
-      }
+      setReassignSource(null);
+      await reloadUsers();
     } catch {
       setReassignError("Error de conexión al reasignar los clientes.");
     } finally {
@@ -503,6 +454,20 @@ export function UsersManager({
               <option value="INACTIVE">Solo desactivadas</option>
             </select>
           </div>
+
+          {hasActiveFilters && (
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              style={{ alignSelf: "flex-end" }}
+              onClick={() => {
+                setSearch("");
+                setStatusFilter("ALL");
+              }}
+            >
+              Limpiar filtros
+            </button>
+          )}
         </div>
       </div>
 
@@ -646,9 +611,7 @@ export function UsersManager({
                           <button
                             type="button"
                             className="btn btn-outline btn-sm"
-                            disabled={
-                              (isSelf && u.active) || busyUserId === u.id
-                            }
+                            disabled={isSelf && u.active}
                             title={
                               isSelf && u.active
                                 ? "No puedes desactivar tu propia cuenta"
@@ -656,11 +619,7 @@ export function UsersManager({
                             }
                             onClick={() => handleToggleActive(u)}
                           >
-                            {busyUserId === u.id
-                              ? "Guardando..."
-                              : u.active
-                                ? "Desactivar"
-                                : "Reactivar"}
+                            {u.active ? "Desactivar" : "Reactivar"}
                           </button>
                         </div>
                       </td>
@@ -761,14 +720,10 @@ export function UsersManager({
                       <button
                         type="button"
                         className="btn btn-outline btn-sm"
-                        disabled={(isSelf && u.active) || busyUserId === u.id}
+                        disabled={isSelf && u.active}
                         onClick={() => handleToggleActive(u)}
                       >
-                        {busyUserId === u.id
-                          ? "Guardando..."
-                          : u.active
-                            ? "Desactivar"
-                            : "Reactivar"}
+                        {u.active ? "Desactivar" : "Reactivar"}
                       </button>
                     </div>
                   </article>
@@ -1116,82 +1071,6 @@ export function UsersManager({
                 </button>
               </div>
             </form>
-          </div>
-        </div>
-      )}
-
-      {/* Modal Confirmar desactivación */}
-      {toggleTarget && (
-        <div
-          className="modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="toggle-user-title"
-          onClick={(e) => {
-            if (e.target === e.currentTarget && !busyUserId) {
-              setToggleTarget(null);
-              setToggleError(null);
-            }
-          }}
-        >
-          <div className="modal-card">
-            <div className="modal-header">
-              <div>
-                <div className="page-eyebrow">Gestión de acceso</div>
-                <h2 id="toggle-user-title" className="modal-title">
-                  Desactivar cuenta
-                </h2>
-              </div>
-              <button
-                type="button"
-                className="btn btn-outline btn-sm"
-                onClick={() => {
-                  setToggleTarget(null);
-                  setToggleError(null);
-                }}
-                disabled={busyUserId === toggleTarget.id}
-              >
-                Cancelar
-              </button>
-            </div>
-
-            <div className="modal-body">
-              <p className="modal-lead">
-                ¿Desactivar a <strong>{toggleTarget.name}</strong>? Mientras
-                esté desactivado no podrá iniciar sesión, pero sus clientes e
-                historial permanecerán intactos.
-              </p>
-
-              {toggleError && (
-                <div className="error-box" style={{ marginBottom: 14 }}>
-                  {toggleError}
-                </div>
-              )}
-
-              <div className="modal-actions">
-                <button
-                  type="button"
-                  className="btn btn-outline"
-                  onClick={() => {
-                    setToggleTarget(null);
-                    setToggleError(null);
-                  }}
-                  disabled={busyUserId === toggleTarget.id}
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-danger"
-                  onClick={confirmDeactivate}
-                  disabled={busyUserId === toggleTarget.id}
-                >
-                  {busyUserId === toggleTarget.id
-                    ? "Desactivando..."
-                    : "Desactivar"}
-                </button>
-              </div>
-            </div>
           </div>
         </div>
       )}

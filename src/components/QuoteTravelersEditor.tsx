@@ -15,17 +15,60 @@ import {
   TRAVELER_RELATIONSHIP_LABELS,
   calculateAgeAtDate,
   formatTravelersSummary,
+  isIdentifiedTravelerIndex,
+  isLeadTravelerIndex,
+  joinTravelerFullName,
+  parseTravelerAge,
   suggestCategoryFromAge,
 } from "@/lib/quotes";
 
 export interface EditableTraveler {
-  fullName: string;
+  firstName: string;
+  lastName: string;
+  age: string;
   docType: TravelerDocType;
   docNumber: string;
   birthDate: string;
   category: TravelerCategory;
   relationship: TravelerRelationship;
   categoryOverridden?: boolean;
+}
+
+export function serializeEditableTravelers(travelers: EditableTraveler[]) {
+  return travelers.map((t, idx) => {
+    const isIdentified = isIdentifiedTravelerIndex(idx);
+    const parsedAge = parseTravelerAge(t.age);
+    const derivedCategory =
+      parsedAge !== null ? suggestCategoryFromAge(parsedAge) : t.category;
+
+    if (!isIdentified) {
+      return {
+        firstName: t.firstName.trim(),
+        lastName: t.lastName.trim(),
+        fullName: joinTravelerFullName(t.firstName, t.lastName),
+        age: t.age.trim(),
+        docType: "CEDULA" as TravelerDocType,
+        docNumber: null,
+        birthDate: null,
+        category: derivedCategory,
+        relationship: "OTRO" as TravelerRelationship,
+        order: idx + 1,
+      };
+    }
+
+    return {
+      firstName: t.firstName.trim(),
+      lastName: t.lastName.trim(),
+      fullName: joinTravelerFullName(t.firstName, t.lastName),
+      age: t.age.trim(),
+      docType: t.docType,
+      docNumber: t.docNumber.trim() || null,
+      birthDate: t.birthDate || null,
+      category: t.category,
+      relationship: t.relationship,
+      order: idx + 1,
+    };
+  });
 }
 
 interface QuoteTravelersEditorProps {
@@ -47,44 +90,69 @@ export function QuoteTravelersEditor({
     const next = travelers.map((row, idx) => {
       if (idx !== index) return row;
       const merged: EditableTraveler = { ...row, ...patch };
-      if (patch.birthDate !== undefined && !merged.categoryOverridden) {
-        const age = calculateAgeAtDate(patch.birthDate, referenceDate);
-        if (age !== null) {
-          merged.category = suggestCategoryFromAge(age);
+      const isIdentified = isIdentifiedTravelerIndex(idx);
+
+      if (patch.birthDate !== undefined) {
+        const computedAge = calculateAgeAtDate(patch.birthDate, referenceDate);
+        if (computedAge !== null) {
+          merged.age = String(computedAge);
+          if (!merged.categoryOverridden) {
+            merged.category = suggestCategoryFromAge(computedAge);
+          }
+        }
+      } else if (patch.age !== undefined) {
+        // Si se edita la edad manualmente, limpiamos birthDate para evitar discrepancias
+        merged.birthDate = "";
+        const parsedAge = parseTravelerAge(patch.age);
+        if (parsedAge !== null && (!isIdentified || !merged.categoryOverridden)) {
+          merged.category = suggestCategoryFromAge(parsedAge);
         }
       }
+
       return merged;
     });
     onChange(next);
   }
 
   function addTraveler() {
+    const nextIndex = travelers.length;
     onChange([
       ...travelers,
       {
-        fullName: "",
+        firstName: "",
+        lastName: "",
+        age: "",
         docType: "CEDULA",
         docNumber: "",
         birthDate: "",
         category: "ADULTO",
-        relationship: travelers.length === 0 ? "TITULAR" : "OTRO",
+        relationship: nextIndex === 0 ? "TITULAR" : "OTRO",
         categoryOverridden: false,
       },
     ]);
   }
 
   function removeTraveler(index: number) {
-    onChange(travelers.filter((_, idx) => idx !== index));
+    const filtered = travelers.filter((_, idx) => idx !== index);
+    if (filtered.length > 0 && index === 0 && filtered[0].relationship === "OTRO") {
+      filtered[0] = { ...filtered[0], relationship: "TITULAR" };
+    }
+    onChange(filtered);
   }
 
   const summaryText = formatTravelersSummary(travelers);
+  const leaders = travelers.slice(0, 2);
+  const companions = travelers.slice(2);
 
   return (
     <div className="travelers-editor-wrap">
       <div className="travelers-editor-head">
         <div>
           <span className="field-label">Viajeros de la cotización *</span>
-          <span className="travelers-summary-pill tabular" data-testid="travelers-summary">
+          <span
+            className="travelers-summary-pill tabular"
+            data-testid="travelers-summary"
+          >
             {summaryText}
           </span>
         </div>
@@ -98,6 +166,12 @@ export function QuoteTravelersEditor({
         </button>
       </div>
 
+      <p className="travelers-editor-hint">
+        Solo se pide identificación para el primer viajero (líder del grupo,
+        requerida) y opcionalmente para un segundo responsable. Para los demás
+        acompañantes solo nombre, apellido y edad.
+      </p>
+
       {travelers.length === 0 ? (
         <div className="travelers-empty-box">
           {isCorporateClient
@@ -105,277 +179,101 @@ export function QuoteTravelersEditor({
             : "Agregue al menos 1 viajero para calcular las tarifas por categoría."}
         </div>
       ) : (
-        <>
-          <div className="table-wrap desktop-table-only">
-            <table className="data-table quote-travelers-table">
-              <thead>
-                <tr>
-                  <th style={{ width: "24%" }}>Nombre completo *</th>
-                  <th style={{ width: "13%" }}>Documento</th>
-                  <th style={{ width: "16%" }}>Número</th>
-                  <th style={{ width: "14%" }}>Fecha nac.</th>
-                  <th style={{ width: "16%" }}>Categoría</th>
-                  <th style={{ width: "12%" }}>Parentesco</th>
-                  <th style={{ width: "5%" }} />
-                </tr>
-              </thead>
-              <tbody>
-                {travelers.map((t, idx) => {
-                  const age = calculateAgeAtDate(t.birthDate, referenceDate);
-                  const suggested =
-                    age !== null ? suggestCategoryFromAge(age) : null;
-                  const mismatch = suggested !== null && suggested !== t.category;
+        <div className="travelers-sections-stack">
+          {/* 1 o 2 responsables que encabezan el grupo */}
+          <div className="travelers-leaders-list">
+            {leaders.map((t, idx) => {
+              const isLead = isLeadTravelerIndex(idx);
+              const parsedAge = parseTravelerAge(t.age);
+              const suggested =
+                parsedAge !== null ? suggestCategoryFromAge(parsedAge) : null;
+              const mismatch = suggested !== null && suggested !== t.category;
 
-                  return (
-                    <tr key={idx}>
-                      <td>
-                        <input
-                          type="text"
-                          required
-                          disabled={disabled}
-                          className="field-input field-input-compact"
-                          placeholder="Nombre y apellido"
-                          aria-label={`Nombre completo viajero ${idx + 1}`}
-                          value={t.fullName}
-                          onChange={(e) =>
-                            updateRow(idx, { fullName: e.target.value })
-                          }
-                        />
-                      </td>
-                      <td>
-                        <select
-                          disabled={disabled}
-                          className="field-input field-input-compact"
-                          aria-label={`Tipo documento viajero ${idx + 1}`}
-                          value={t.docType}
-                          onChange={(e) =>
-                            updateRow(idx, {
-                              docType:
-                                e.target.value === "PASAPORTE"
-                                  ? "PASAPORTE"
-                                  : "CEDULA",
-                            })
-                          }
-                        >
-                          {TRAVELER_DOC_TYPES.map((dt) => (
-                            <option key={dt} value={dt}>
-                              {TRAVELER_DOC_TYPE_LABELS[dt]}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                      <td>
-                        <input
-                          type="text"
-                          disabled={disabled}
-                          className="field-input field-input-compact tabular"
-                          placeholder="Opcional"
-                          aria-label={`Número documento viajero ${idx + 1}`}
-                          value={t.docNumber}
-                          onChange={(e) =>
-                            updateRow(idx, { docNumber: e.target.value })
-                          }
-                        />
-                      </td>
-                      <td>
-                        <input
-                          type="date"
-                          disabled={disabled}
-                          className="field-input field-input-compact tabular"
-                          aria-label={`Fecha de nacimiento viajero ${idx + 1}`}
-                          value={t.birthDate}
-                          onChange={(e) =>
-                            updateRow(idx, {
-                              birthDate: e.target.value,
-                              categoryOverridden: false,
-                            })
-                          }
-                        />
-                      </td>
-                      <td>
-                        <select
-                          disabled={disabled}
-                          className="field-input field-input-compact"
-                          aria-label={`Categoría viajero ${idx + 1}`}
-                          value={t.category}
-                          onChange={(e) =>
-                            updateRow(idx, {
-                              category: e.target.value as TravelerCategory,
-                              categoryOverridden: true,
-                            })
-                          }
-                        >
-                          {TRAVELER_CATEGORIES.map((cat) => (
-                            <option key={cat} value={cat}>
-                              {TRAVELER_CATEGORY_LABELS[cat]}
-                            </option>
-                          ))}
-                        </select>
-                        {age !== null && (
-                          <div
-                            className={`traveler-age-hint tabular ${
-                              mismatch ? "is-mismatch" : ""
-                            }`}
-                          >
-                            Edad: {age} {age === 1 ? "año" : "años"}
-                            {mismatch && suggested
-                              ? ` (sug.: ${TRAVELER_CATEGORY_LABELS[suggested]})`
-                              : ""}
-                          </div>
-                        )}
-                      </td>
-                      <td>
-                        <select
-                          disabled={disabled}
-                          className="field-input field-input-compact"
-                          aria-label={`Parentesco viajero ${idx + 1}`}
-                          value={t.relationship}
-                          onChange={(e) =>
-                            updateRow(idx, {
-                              relationship: e.target
-                                .value as TravelerRelationship,
-                            })
-                          }
-                        >
-                          {TRAVELER_RELATIONSHIPS.map((rel) => (
-                            <option key={rel} value={rel}>
-                              {TRAVELER_RELATIONSHIP_LABELS[rel]}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                      <td className="num">
-                        <button
-                          type="button"
-                          className="btn-link-muted"
-                          disabled={disabled || travelers.length <= 1}
-                          onClick={() => removeTraveler(idx)}
-                          title="Quitar viajero"
-                        >
-                          Quitar
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-
-          <div className="mobile-cards-only">
-            <div className="list-stack">
-              {travelers.map((t, idx) => {
-                const age = calculateAgeAtDate(t.birthDate, referenceDate);
-                const suggested =
-                  age !== null ? suggestCategoryFromAge(age) : null;
-                const mismatch = suggested !== null && suggested !== t.category;
-
-                return (
-                  <div key={idx} className="quote-item-mobile-card">
-                    <div className="mobile-data-card-head">
-                      <span className="field-label">Viajero #{idx + 1}</span>
-                      <button
-                        type="button"
-                        className="btn btn-outline btn-sm"
-                        disabled={disabled || travelers.length <= 1}
-                        onClick={() => removeTraveler(idx)}
+              return (
+                <div
+                  key={idx}
+                  className="traveler-leader-card"
+                  data-testid={`traveler-row-${idx + 1}`}
+                >
+                  <div className="traveler-leader-head">
+                    <div className="traveler-leader-title">
+                      <span className="field-label" style={{ margin: 0 }}>
+                        {isLead
+                          ? "Viajero #1 · Líder del grupo"
+                          : "Viajero #2 · Segundo responsable"}
+                      </span>
+                      <span
+                        className={`badge ${isLead ? "badge-gold" : "badge-info"}`}
                       >
-                        Quitar
-                      </button>
+                        {isLead ? "Documento requerido" : "Documento opcional"}
+                      </span>
                     </div>
+                    <button
+                      type="button"
+                      className="btn-link-muted"
+                      disabled={disabled || travelers.length <= 1}
+                      onClick={() => removeTraveler(idx)}
+                      title="Quitar viajero"
+                    >
+                      Quitar
+                    </button>
+                  </div>
+
+                  <div className="traveler-fields-4">
                     <div className="field-group">
-                      <label className="field-label">Nombre completo *</label>
+                      <label className="field-label">Nombre *</label>
                       <input
                         type="text"
                         required
                         disabled={disabled}
-                        className="field-input"
-                        placeholder="Nombre y apellido"
-                        value={t.fullName}
+                        className="field-input field-input-compact"
+                        placeholder="Ej.: Carlos"
+                        aria-label={`Nombre viajero ${idx + 1}`}
+                        value={t.firstName}
                         onChange={(e) =>
-                          updateRow(idx, { fullName: e.target.value })
+                          updateRow(idx, { firstName: e.target.value })
                         }
                       />
                     </div>
-                    <div className="form-grid-2">
-                      <div className="field-group">
-                        <label className="field-label">Documento</label>
-                        <select
-                          disabled={disabled}
-                          className="field-input"
-                          value={t.docType}
-                          onChange={(e) =>
-                            updateRow(idx, {
-                              docType:
-                                e.target.value === "PASAPORTE"
-                                  ? "PASAPORTE"
-                                  : "CEDULA",
-                            })
-                          }
-                        >
-                          {TRAVELER_DOC_TYPES.map((dt) => (
-                            <option key={dt} value={dt}>
-                              {TRAVELER_DOC_TYPE_LABELS[dt]}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      <div className="field-group">
-                        <label className="field-label">Número</label>
-                        <input
-                          type="text"
-                          disabled={disabled}
-                          className="field-input tabular"
-                          placeholder="Opcional"
-                          value={t.docNumber}
-                          onChange={(e) =>
-                            updateRow(idx, { docNumber: e.target.value })
-                          }
-                        />
-                      </div>
+                    <div className="field-group">
+                      <label className="field-label">Apellido *</label>
+                      <input
+                        type="text"
+                        required
+                        disabled={disabled}
+                        className="field-input field-input-compact"
+                        placeholder="Ej.: Martínez"
+                        aria-label={`Apellido viajero ${idx + 1}`}
+                        value={t.lastName}
+                        onChange={(e) =>
+                          updateRow(idx, { lastName: e.target.value })
+                        }
+                      />
                     </div>
-                    <div className="form-grid-2">
-                      <div className="field-group">
-                        <label className="field-label">Fecha de nacimiento</label>
-                        <input
-                          type="date"
-                          disabled={disabled}
-                          className="field-input tabular"
-                          value={t.birthDate}
-                          onChange={(e) =>
-                            updateRow(idx, {
-                              birthDate: e.target.value,
-                              categoryOverridden: false,
-                            })
-                          }
-                        />
-                      </div>
-                      <div className="field-group">
-                        <label className="field-label">Parentesco</label>
-                        <select
-                          disabled={disabled}
-                          className="field-input"
-                          value={t.relationship}
-                          onChange={(e) =>
-                            updateRow(idx, {
-                              relationship: e.target
-                                .value as TravelerRelationship,
-                            })
-                          }
-                        >
-                          {TRAVELER_RELATIONSHIPS.map((rel) => (
-                            <option key={rel} value={rel}>
-                              {TRAVELER_RELATIONSHIP_LABELS[rel]}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
+                    <div className="field-group">
+                      <label className="field-label">Edad *</label>
+                      <input
+                        type="number"
+                        required
+                        min={0}
+                        max={120}
+                        step={1}
+                        disabled={disabled}
+                        className="field-input field-input-compact tabular"
+                        placeholder="Años"
+                        aria-label={`Edad viajero ${idx + 1}`}
+                        value={t.age}
+                        onChange={(e) =>
+                          updateRow(idx, { age: e.target.value })
+                        }
+                      />
                     </div>
                     <div className="field-group">
                       <label className="field-label">Categoría</label>
                       <select
                         disabled={disabled}
-                        className="field-input"
+                        className="field-input field-input-compact"
+                        aria-label={`Categoría viajero ${idx + 1}`}
                         value={t.category}
                         onChange={(e) =>
                           updateRow(idx, {
@@ -390,25 +288,303 @@ export function QuoteTravelersEditor({
                           </option>
                         ))}
                       </select>
-                      {age !== null && (
-                        <div
-                          className={`traveler-age-hint tabular ${
-                            mismatch ? "is-mismatch" : ""
-                          }`}
-                        >
-                          Edad calculada: {age} {age === 1 ? "año" : "años"}
-                          {mismatch && suggested
-                            ? ` (sugerido: ${TRAVELER_CATEGORY_LABELS[suggested]})`
-                            : ""}
+                      {mismatch && suggested && (
+                        <div className="traveler-age-hint is-mismatch">
+                          Sugerido por edad: {TRAVELER_CATEGORY_LABELS[suggested]}
                         </div>
                       )}
                     </div>
                   </div>
-                );
-              })}
-            </div>
+
+                  <div className="traveler-fields-4">
+                    <div className="field-group">
+                      <label className="field-label">
+                        {isLead ? "Tipo de documento *" : "Tipo de documento"}
+                      </label>
+                      <select
+                        disabled={disabled}
+                        className="field-input field-input-compact"
+                        aria-label={`Tipo documento viajero ${idx + 1}`}
+                        value={t.docType}
+                        onChange={(e) =>
+                          updateRow(idx, {
+                            docType:
+                              e.target.value === "PASAPORTE"
+                                ? "PASAPORTE"
+                                : "CEDULA",
+                          })
+                        }
+                      >
+                        {TRAVELER_DOC_TYPES.map((dt) => (
+                          <option key={dt} value={dt}>
+                            {TRAVELER_DOC_TYPE_LABELS[dt]}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="field-group">
+                      <label className="field-label">
+                        {isLead ? "Número de documento *" : "Número de documento"}
+                      </label>
+                      <input
+                        type="text"
+                        required={isLead}
+                        disabled={disabled}
+                        className="field-input field-input-compact tabular"
+                        placeholder={isLead ? "Ej.: 001-1234567-8" : "Opcional"}
+                        aria-label={`Número documento viajero ${idx + 1}`}
+                        value={t.docNumber}
+                        onChange={(e) =>
+                          updateRow(idx, { docNumber: e.target.value })
+                        }
+                      />
+                    </div>
+                    <div className="field-group">
+                      <label className="field-label">Fecha nac. (opcional)</label>
+                      <input
+                        type="date"
+                        disabled={disabled}
+                        className="field-input field-input-compact tabular"
+                        aria-label={`Fecha de nacimiento viajero ${idx + 1}`}
+                        value={t.birthDate}
+                        onChange={(e) =>
+                          updateRow(idx, {
+                            birthDate: e.target.value,
+                            categoryOverridden: false,
+                          })
+                        }
+                      />
+                    </div>
+                    <div className="field-group">
+                      <label className="field-label">Parentesco</label>
+                      <select
+                        disabled={disabled}
+                        className="field-input field-input-compact"
+                        aria-label={`Parentesco viajero ${idx + 1}`}
+                        value={t.relationship}
+                        onChange={(e) =>
+                          updateRow(idx, {
+                            relationship: e.target
+                              .value as TravelerRelationship,
+                          })
+                        }
+                      >
+                        {TRAVELER_RELATIONSHIPS.map((rel) => (
+                          <option key={rel} value={rel}>
+                            {TRAVELER_RELATIONSHIP_LABELS[rel]}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
           </div>
-        </>
+
+          {/* Acompañantes a partir del tercero: SOLO nombre, apellido y edad */}
+          {companions.length > 0 && (
+            <div className="travelers-companions-block">
+              <div className="travelers-companions-head">
+                <span className="field-label" style={{ margin: 0 }}>
+                  Acompañantes adicionales ({companions.length})
+                </span>
+                <span className="travelers-companions-note">
+                  Solo nombre, apellido y edad (sin documento)
+                </span>
+              </div>
+
+              <div className="table-wrap desktop-table-only">
+                <table className="data-table quote-travelers-table">
+                  <thead>
+                    <tr>
+                      <th style={{ width: "7%" }}>#</th>
+                      <th style={{ width: "36%" }}>Nombre *</th>
+                      <th style={{ width: "36%" }}>Apellido *</th>
+                      <th style={{ width: "14%" }}>Edad *</th>
+                      <th style={{ width: "7%" }} />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {companions.map((t, offset) => {
+                      const idx = offset + 2;
+                      const parsedAge = parseTravelerAge(t.age);
+                      const derivedCat =
+                        parsedAge !== null
+                          ? suggestCategoryFromAge(parsedAge)
+                          : null;
+
+                      return (
+                        <tr key={idx} data-testid={`traveler-row-${idx + 1}`}>
+                          <td className="tabular" style={{ color: "var(--ink-muted)" }}>
+                            #{idx + 1}
+                          </td>
+                          <td>
+                            <input
+                              type="text"
+                              required
+                              disabled={disabled}
+                              className="field-input field-input-compact"
+                              placeholder="Nombre"
+                              aria-label={`Nombre viajero ${idx + 1}`}
+                              value={t.firstName}
+                              onChange={(e) =>
+                                updateRow(idx, { firstName: e.target.value })
+                              }
+                            />
+                          </td>
+                          <td>
+                            <input
+                              type="text"
+                              required
+                              disabled={disabled}
+                              className="field-input field-input-compact"
+                              placeholder="Apellido"
+                              aria-label={`Apellido viajero ${idx + 1}`}
+                              value={t.lastName}
+                              onChange={(e) =>
+                                updateRow(idx, { lastName: e.target.value })
+                              }
+                            />
+                          </td>
+                          <td>
+                            <div className="companion-age-cell">
+                              <input
+                                type="number"
+                                required
+                                min={0}
+                                max={120}
+                                step={1}
+                                disabled={disabled}
+                                className="field-input field-input-compact tabular"
+                                placeholder="Años"
+                                aria-label={`Edad viajero ${idx + 1}`}
+                                value={t.age}
+                                onChange={(e) =>
+                                  updateRow(idx, { age: e.target.value })
+                                }
+                              />
+                              {derivedCat && (
+                                <span className="traveler-age-hint">
+                                  {TRAVELER_CATEGORY_LABELS[derivedCat]}
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="num">
+                            <button
+                              type="button"
+                              className="btn-link-muted"
+                              disabled={disabled}
+                              onClick={() => removeTraveler(idx)}
+                              title="Quitar acompañante"
+                            >
+                              Quitar
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="mobile-cards-only">
+                <div className="list-stack">
+                  {companions.map((t, offset) => {
+                    const idx = offset + 2;
+                    const parsedAge = parseTravelerAge(t.age);
+                    const derivedCat =
+                      parsedAge !== null
+                        ? suggestCategoryFromAge(parsedAge)
+                        : null;
+
+                    return (
+                      <div key={idx} className="quote-item-mobile-card">
+                        <div className="mobile-data-card-head">
+                          <span className="field-label" style={{ margin: 0 }}>
+                            Acompañante #{idx + 1}
+                            {derivedCat
+                              ? ` · ${TRAVELER_CATEGORY_LABELS[derivedCat]}`
+                              : ""}
+                          </span>
+                          <button
+                            type="button"
+                            className="btn btn-outline btn-sm"
+                            disabled={disabled}
+                            onClick={() => removeTraveler(idx)}
+                          >
+                            Quitar
+                          </button>
+                        </div>
+                        <div className="form-grid-2">
+                          <div className="field-group">
+                            <label className="field-label">Nombre *</label>
+                            <input
+                              type="text"
+                              required
+                              disabled={disabled}
+                              className="field-input"
+                              placeholder="Nombre"
+                              value={t.firstName}
+                              onChange={(e) =>
+                                updateRow(idx, { firstName: e.target.value })
+                              }
+                            />
+                          </div>
+                          <div className="field-group">
+                            <label className="field-label">Apellido *</label>
+                            <input
+                              type="text"
+                              required
+                              disabled={disabled}
+                              className="field-input"
+                              placeholder="Apellido"
+                              value={t.lastName}
+                              onChange={(e) =>
+                                updateRow(idx, { lastName: e.target.value })
+                              }
+                            />
+                          </div>
+                        </div>
+                        <div className="field-group" style={{ maxWidth: 150 }}>
+                          <label className="field-label">Edad *</label>
+                          <input
+                            type="number"
+                            required
+                            min={0}
+                            max={120}
+                            step={1}
+                            disabled={disabled}
+                            className="field-input tabular"
+                            placeholder="Años"
+                            value={t.age}
+                            onChange={(e) =>
+                              updateRow(idx, { age: e.target.value })
+                            }
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {travelers.length >= 2 && (
+            <div style={{ display: "flex", justifyContent: "flex-start" }}>
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                disabled={disabled}
+                onClick={addTraveler}
+              >
+                + Agregar otro acompañante
+              </button>
+            </div>
+          )}
+        </div>
       )}
     </div>
   );

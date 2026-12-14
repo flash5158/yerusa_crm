@@ -1,16 +1,25 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
-import { QUOTE_TERMS_PRESETS, type QuoteCurrency } from "@/lib/constants";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import {
+  QUOTE_TERMS_PRESETS,
+  digitsOnly,
+  normalizeSearchText,
+  type QuoteCurrency,
+} from "@/lib/constants";
 import {
   calculateAgeAtDate,
   countTravelersByCategory,
   formatTravelersSummary,
+  splitTravelerFullName,
   suggestCategoryFromAge,
 } from "@/lib/quotes";
+import { validateQuoteTravelersPayload } from "@/lib/quote-validation";
 import { QuoteItemsEditor, type EditableQuoteItem } from "./QuoteItemsEditor";
 import {
   QuoteTravelersEditor,
+  serializeEditableTravelers,
   type EditableTraveler,
 } from "./QuoteTravelersEditor";
 
@@ -26,8 +35,29 @@ interface QuoteFormModalProps {
   open: boolean;
   clients: QuoteClientOption[];
   defaultClientId?: string;
+  lastUsdRate?: number | null;
   onClose: () => void;
   onCreated: (quoteId: string) => void;
+}
+
+const LAST_USD_RATE_STORAGE_KEY = "yerusa:lastUsdRate";
+
+function getSuggestedUsdRate(propRate?: number | null): string {
+  if (typeof propRate === "number" && Number.isFinite(propRate) && propRate > 0) {
+    return String(propRate);
+  }
+  if (typeof window !== "undefined") {
+    try {
+      const saved = window.localStorage.getItem(LAST_USD_RATE_STORAGE_KEY);
+      if (saved) {
+        const parsed = Number(saved);
+        if (Number.isFinite(parsed) && parsed > 0) return saved;
+      }
+    } catch {
+      // silencioso
+    }
+  }
+  return "";
 }
 
 function defaultValidUntil(): string {
@@ -49,16 +79,39 @@ function todayDateInput(): string {
 function buildSuggestedTravelers(
   client: QuoteClientOption | undefined
 ): EditableTraveler[] {
-  if (!client || client.clientType === "EMPRESA") {
+  if (!client) {
     return [];
+  }
+  if (client.clientType === "EMPRESA") {
+    const contactClean = (client.contactName?.trim() || "").replace(
+      /\s*\(DEMO\)\s*$/i,
+      ""
+    );
+    const { firstName, lastName } = splitTravelerFullName(contactClean);
+    return [
+      {
+        firstName,
+        lastName,
+        age: "",
+        docType: "CEDULA",
+        docNumber: "",
+        birthDate: "",
+        category: "ADULTO",
+        relationship: "TITULAR",
+        categoryOverridden: false,
+      },
+    ];
   }
   const titularName = (client.contactName?.trim() || client.name).replace(
     /\s*\(DEMO\)\s*$/i,
     ""
   );
+  const { firstName, lastName } = splitTravelerFullName(titularName);
   return [
     {
-      fullName: titularName,
+      firstName,
+      lastName,
+      age: "",
       docType: "CEDULA",
       docNumber: client.rncOrCedula ?? "",
       birthDate: "",
@@ -73,15 +126,18 @@ export function QuoteFormModal({
   open,
   clients,
   defaultClientId,
+  lastUsdRate = null,
   onClose,
   onCreated,
 }: QuoteFormModalProps) {
   const [clientId, setClientId] = useState("");
+  const [clientFilter, setClientFilter] = useState("");
   const [validUntil, setValidUntil] = useState(defaultValidUntil);
   const [travelDate, setTravelDate] = useState("");
   const [status, setStatus] = useState<"BORRADOR" | "ENVIADA">("BORRADOR");
   const [currency, setCurrency] = useState<QuoteCurrency>("DOP");
   const [exchangeRate, setExchangeRate] = useState<string>("");
+  const [rateAutoSuggested, setRateAutoSuggested] = useState(false);
   const [travelers, setTravelers] = useState<EditableTraveler[]>([]);
   const [travelersTouched, setTravelersTouched] = useState(false);
   const [notes, setNotes] = useState("");
@@ -102,10 +158,13 @@ export function QuoteFormModal({
   ]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const errorBoxRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
     setError(null);
+    setClientFilter("");
+    setRateAutoSuggested(false);
     const initialClient =
       defaultClientId && clients.some((c) => c.id === defaultClientId)
         ? clients.find((c) => c.id === defaultClientId)
@@ -136,6 +195,39 @@ export function QuoteFormModal({
     ]);
   }, [open, defaultClientId, clients]);
 
+  useEffect(() => {
+    if (!open) return;
+    function onKeyDown(ev: KeyboardEvent) {
+      if (ev.key === "Escape" && !saving) {
+        onClose();
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, saving, onClose]);
+
+  useEffect(() => {
+    if (error && errorBoxRef.current) {
+      errorBoxRef.current.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  }, [error]);
+
+  const filteredClients = useMemo(() => {
+    const q = normalizeSearchText(clientFilter);
+    const qDigits = digitsOnly(clientFilter);
+    if (!q) return clients;
+    return clients.filter((c) => {
+      const hay = normalizeSearchText(
+        `${c.name} ${c.contactName ?? ""} ${c.rncOrCedula ?? ""}`
+      );
+      if (hay.includes(q)) return true;
+      if (qDigits.length >= 3 && digitsOnly(c.rncOrCedula).includes(qDigits)) {
+        return true;
+      }
+      return false;
+    });
+  }, [clients, clientFilter]);
+
   const selectedClient = useMemo(
     () => clients.find((c) => c.id === clientId),
     [clients, clientId]
@@ -156,10 +248,16 @@ export function QuoteFormModal({
     const ref = nextTravelDate || todayDateInput();
     setTravelers((prev) =>
       prev.map((t) => {
-        if (!t.birthDate || t.categoryOverridden) return t;
+        if (!t.birthDate) return t;
         const age = calculateAgeAtDate(t.birthDate, ref);
         if (age === null) return t;
-        return { ...t, category: suggestCategoryFromAge(age) };
+        return {
+          ...t,
+          age: String(age),
+          category: t.categoryOverridden
+            ? t.category
+            : suggestCategoryFromAge(age),
+        };
       })
     );
   }
@@ -185,13 +283,13 @@ export function QuoteFormModal({
       return;
     }
 
-    if (travelers.length === 0) {
-      setError("Debe agregar al menos un viajero a la cotización.");
-      return;
-    }
-
-    if (travelers.some((t) => !t.fullName.trim())) {
-      setError("Todos los viajeros deben tener nombre completo.");
+    const serializedTravelers = serializeEditableTravelers(travelers);
+    const travelersValidation = validateQuoteTravelersPayload(
+      serializedTravelers,
+      { referenceDate }
+    );
+    if (travelersValidation.error) {
+      setError(travelersValidation.error);
       return;
     }
 
@@ -205,6 +303,22 @@ export function QuoteFormModal({
     if (items.some((i) => !i.description.trim())) {
       setError("Cada partida debe tener una descripción.");
       return;
+    }
+
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      const usesCat =
+        it.priceAdult !== null && it.priceAdult !== undefined ||
+        it.priceChild !== null && it.priceChild !== undefined ||
+        it.priceInfant !== null && it.priceInfant !== undefined;
+      if (!usesCat && (!Number.isFinite(it.quantity) || it.quantity <= 0)) {
+        setError(`La cantidad de la partida #${i + 1} debe ser mayor que cero.`);
+        return;
+      }
+      if (!usesCat && (!Number.isFinite(it.unitPrice) || it.unitPrice < 0)) {
+        setError(`El precio unitario de la partida #${i + 1} debe ser válido.`);
+        return;
+      }
     }
 
     setSaving(true);
@@ -221,15 +335,7 @@ export function QuoteFormModal({
           travelDate: travelDate || null,
           notes: notes.trim() || null,
           terms: terms.trim() || null,
-          travelers: travelers.map((t, idx) => ({
-            fullName: t.fullName.trim(),
-            docType: t.docType,
-            docNumber: t.docNumber.trim() || null,
-            birthDate: t.birthDate || null,
-            category: t.category,
-            relationship: t.relationship,
-            order: idx + 1,
-          })),
+          travelers: serializedTravelers,
           items,
         }),
       });
@@ -239,6 +345,17 @@ export function QuoteFormModal({
         setError(data.error || "No se pudo guardar la cotización.");
         setSaving(false);
         return;
+      }
+
+      if (currency === "USD" && parsedRate && typeof window !== "undefined") {
+        try {
+          window.localStorage.setItem(
+            LAST_USD_RATE_STORAGE_KEY,
+            String(parsedRate)
+          );
+        } catch {
+          // silencioso
+        }
       }
 
       setSaving(false);
@@ -255,6 +372,9 @@ export function QuoteFormModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="quote-modal-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !saving) onClose();
+      }}
     >
       <div className="modal-card modal-card-xl">
         <div className="modal-header">
@@ -276,9 +396,14 @@ export function QuoteFormModal({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="modal-body">
+        <form onSubmit={handleSubmit} noValidate className="modal-body">
           {error && (
-            <div className="error-box" style={{ marginBottom: 16 }}>
+            <div
+              ref={errorBoxRef}
+              className="error-box"
+              style={{ marginBottom: 16 }}
+              role="alert"
+            >
               {error}
             </div>
           )}
@@ -287,8 +412,11 @@ export function QuoteFormModal({
             <div className="alert-banner">
               <div>
                 <strong>Aún no tienes clientes en cartera.</strong> Registra un
-                cliente primero en Clientes y prospectos para poder cotizarle.
+                cliente primero para poder cotizarle.
               </div>
+              <Link href="/clientes?new=1" className="btn btn-primary btn-sm">
+                + Nuevo cliente
+              </Link>
             </div>
           ) : (
             <>
@@ -297,6 +425,37 @@ export function QuoteFormModal({
                   <label htmlFor="qm-client" className="field-label">
                     Cliente *
                   </label>
+                  {clients.length > 8 && (
+                    <input
+                      type="search"
+                      aria-label="Filtrar lista de clientes"
+                      className="field-input field-input-compact"
+                      style={{ marginBottom: 6 }}
+                      placeholder="Filtrar cliente por nombre o cédula..."
+                      value={clientFilter}
+                      onChange={(e) => {
+                        const nextVal = e.target.value;
+                        setClientFilter(nextVal);
+                        const q = normalizeSearchText(nextVal);
+                        const qDigits = digitsOnly(nextVal);
+                        if (q) {
+                          const matches = clients.filter((c) => {
+                            const hay = normalizeSearchText(
+                              `${c.name} ${c.contactName ?? ""} ${c.rncOrCedula ?? ""}`
+                            );
+                            return (
+                              hay.includes(q) ||
+                              (qDigits.length >= 3 &&
+                                digitsOnly(c.rncOrCedula).includes(qDigits))
+                            );
+                          });
+                          if (matches.length > 0 && !matches.some((m) => m.id === clientId)) {
+                            handleClientChange(matches[0].id);
+                          }
+                        }
+                      }}
+                    />
+                  )}
                   <select
                     id="qm-client"
                     required
@@ -304,14 +463,18 @@ export function QuoteFormModal({
                     value={clientId}
                     onChange={(e) => handleClientChange(e.target.value)}
                   >
-                    {clients.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                        {c.clientType === "EMPRESA" && c.contactName
-                          ? ` (${c.contactName})`
-                          : ""}
-                      </option>
-                    ))}
+                    {filteredClients.length === 0 ? (
+                      <option value="">Sin coincidencias para &ldquo;{clientFilter}&rdquo;</option>
+                    ) : (
+                      filteredClients.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                          {c.clientType === "EMPRESA" && c.contactName
+                            ? ` (${c.contactName})`
+                            : ""}
+                        </option>
+                      ))
+                    )}
                   </select>
                 </div>
 
@@ -374,7 +537,16 @@ export function QuoteFormModal({
                       const nextCurr =
                         e.target.value === "USD" ? "USD" : "DOP";
                       setCurrency(nextCurr);
-                      if (nextCurr === "DOP") setExchangeRate("");
+                      if (nextCurr === "DOP") {
+                        setExchangeRate("");
+                        setRateAutoSuggested(false);
+                      } else if (!exchangeRate.trim()) {
+                        const suggested = getSuggestedUsdRate(lastUsdRate);
+                        if (suggested) {
+                          setExchangeRate(suggested);
+                          setRateAutoSuggested(true);
+                        }
+                      }
                     }}
                   >
                     <option value="DOP">DOP — Pesos dominicanos (RD$)</option>
@@ -396,17 +568,23 @@ export function QuoteFormModal({
                       className="field-input tabular"
                       placeholder="Ej.: 62.50"
                       value={exchangeRate}
-                      onChange={(e) => setExchangeRate(e.target.value)}
+                      onFocus={(e) => e.currentTarget.select()}
+                      onChange={(e) => {
+                        setExchangeRate(e.target.value);
+                        setRateAutoSuggested(false);
+                      }}
                     />
                     <div className="field-hint">
-                      Tasa del día, Banco Central. Queda congelada en esta cotización.
+                      {rateAutoSuggested
+                        ? "Sugerida de la última cotización USD (editable). Queda congelada en esta cotización."
+                        : "Tasa del día, Banco Central. Queda congelada en esta cotización."}
                     </div>
                   </div>
                 ) : (
                   <div className="field-group">
-                    <span className="field-label">Facturación DGII</span>
+                    <span className="field-label">Moneda local</span>
                     <div className="field-static-note">
-                      Cotización en moneda local (RD$).
+                      Cotización en pesos dominicanos (RD$).
                     </div>
                   </div>
                 )}

@@ -40,7 +40,7 @@ export function ProjectionSection({
           <span className="badge badge-info">PROYECCIÓN</span>
           {projection.hasDemoData && (
             <span className="badge badge-gold">
-              Borrador · Cifras de comprobantes sin envío a DGII
+              DEMO · Cifras con datos de prueba
             </span>
           )}
         </div>
@@ -262,7 +262,7 @@ export function ProjectionSection({
           Estimación basada en el historial registrado. No es una promesa de
           ingresos.
           {projection.hasDemoData
-            ? " Cifras de borradores sin envío a la DGII."
+            ? " Cifras con datos de prueba (DEMO)."
             : ""}
         </div>
       </div>
